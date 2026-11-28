@@ -168,8 +168,8 @@ export async function refetchAlbums(
       album: group.album,
       albumartist: group.albumartist,
       releaseId: group.releaseId,
-      healthBefore: 0,
-      healthAfter: 0,
+      healthBefore: 100,
+      healthAfter: 100,
       nWritten: 0,
       nSkipped: 0,
       diff: 0,
@@ -233,20 +233,22 @@ export async function refetchAlbums(
           { releaseId: release.id, releaseGroupId: release.releaseGroupId || null },
           '-1200'
         )
-        if (cover && !dryRun) {
-          for (const p of group.paths) {
-            try {
-              await addEmbeddedArt(p, cover.data, cover.mimeType, 3, config.bins)
-            } catch {
-              // per-file art failure is non-fatal
+        if (cover) {
+          coverFetched = true
+          if (!dryRun) {
+            for (const p of group.paths) {
+              try {
+                await addEmbeddedArt(p, cover.data, cover.mimeType, 3, config.bins)
+              } catch {
+                // per-file art failure is non-fatal
+              }
             }
           }
-          coverFetched = true
         }
       } catch (e) {
         emit({ path: group.paths[0], step: 'coverart', status: 'warn', message: (e as Error).message })
       }
-      emit({ path: group.paths[0], step: 'coverart', status: coverFetched ? 'ok' : 'warn', message: coverFetched ? 'Cover art embedded' : 'No cover art found' })
+      emit({ path: group.paths[0], step: 'coverart', status: coverFetched ? 'ok' : 'warn', message: coverFetched ? (dryRun ? 'Cover art found (preview)' : 'Cover art embedded') : 'No cover art found' })
 
       // ── Step 4 & 5: write tags + recompute health ───────────────────
       emit({ path: group.paths[0], step: 'write', status: 'running' })
@@ -278,7 +280,7 @@ export async function refetchAlbums(
           // Health before (from existing DB row)
           const hasCoverArtBefore = t.has_cover_art === 1
           const healthBefore = computeHealth(t.tags_json, hasCoverArtBefore, ts)
-          result.healthBefore = Math.max(result.healthBefore, healthBefore)
+          result.healthBefore = Math.min(result.healthBefore, healthBefore)
 
           if (!dryRun) {
             const driver = driverFor(t.path)
@@ -289,7 +291,7 @@ export async function refetchAlbums(
           // Health after
           const hasCoverArtAfter = coverFetched || t.has_cover_art === 1
           const healthAfter = computeHealth(tagsJson, hasCoverArtAfter, ts)
-          result.healthAfter = Math.max(result.healthAfter, healthAfter)
+          result.healthAfter = Math.min(result.healthAfter, healthAfter)
 
           nWritten++
         } catch (e) {
@@ -301,6 +303,7 @@ export async function refetchAlbums(
 
       result.nWritten = nWritten
       result.nSkipped = nSkipped
+      if (nWritten === 0) { result.healthBefore = 0; result.healthAfter = 0 }
       result.skippedPaths = skippedPaths
       result.diff = result.healthAfter - result.healthBefore
 
