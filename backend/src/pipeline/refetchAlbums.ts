@@ -1,0 +1,319 @@
+import path from 'path'
+import { lookupReleasesText, type MBReleaseCandidate } from './musicbrainz.js'
+import { fetchCoverArt } from './coverart.js'
+import { addEmbeddedArt } from '../art.js'
+import { driverFor } from '../drivers/index.js'
+import { getDb, getTrackByPath, TrackRow } from '../db.js'
+import { computeHealth } from './health.js'
+import { makeRateLimiter, hasEmbeddedArt } from './process.js'
+import { rescanFile } from '../scanner.js'
+import type { Config } from '../config.js'
+
+export type RefetchStep = 'resolve' | 'tags' | 'coverart' | 'health' | 'write'
+
+export type RefetchEvent =
+  | { path: string; phase: 'album'; album: string; status: 'running' | 'done' | 'skipped' | 'error'; message?: string }
+  | { path: string; step: RefetchStep; status: 'running' | 'ok' | 'warn' | 'error'; message?: string }
+  | { path: string; phase: 'done'; album: string; healthBefore: number; healthAfter: number; nWritten: number; nSkipped: number; diff: number }
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function firstStr(tags: Record<string, unknown>, key: string): string | null {
+  const v = tags[key]
+  if (v == null) return null
+  return Array.isArray(v) ? (v[0] ?? null) : String(v)
+}
+
+interface ReleaseDetails {
+  id: string
+  title: string
+  date: string
+  releaseGroupId: string
+  albumArtist: string
+  labelName: string | null
+  labelCatalogNo: string | null
+  country: string | null
+  totalTracks: number
+}
+
+interface AlbumGroup {
+  releaseId: string | null
+  albumartist: string
+  album: string
+  paths: string[]
+  tracks: TrackRow[]
+}
+
+function groupByAlbum(tracks: TrackRow[]): AlbumGroup[] {
+  const byRelease = new Map<string, AlbumGroup>()
+  const byName = new Map<string, AlbumGroup>()
+
+  for (const t of tracks) {
+    let tags: Record<string, unknown> = {}
+    try { tags = JSON.parse(t.tags_json || '{}') } catch { /* keep empty */ }
+    const releaseId = firstStr(tags, 'musicbrainz_releaseid') ?? firstStr(tags, 'musicbrainz_albumid') ?? null
+    const albumartist = t.albumartist || t.artist || 'Unknown Artist'
+    const album = t.album || 'Unknown Album'
+
+    let group: AlbumGroup | undefined
+    if (releaseId) {
+      group = byRelease.get(releaseId)
+      if (!group) {
+        group = { releaseId, albumartist, album, paths: [], tracks: [] }
+        byRelease.set(releaseId, group)
+      }
+    } else {
+      const key = `${albumartist}\u0000${album}`
+      group = byName.get(key)
+      if (!group) {
+        group = { releaseId: null, albumartist, album, paths: [], tracks: [] }
+        byName.set(key, group)
+      }
+    }
+    group.paths.push(t.path)
+    group.tracks.push(t)
+  }
+
+  return [...byRelease.values(), ...byName.values()]
+}
+
+async function fetchReleaseDetails(
+  releaseId: string,
+  creds: { username: string; password: string } | undefined
+): Promise<ReleaseDetails | null> {
+  const headers: Record<string, string> = {
+    'User-Agent': 'GraffitiTagger/1.0 ( https://github.com/graffiti-tagger )',
+    Accept: 'application/json',
+  }
+  if (creds?.username && creds?.password) {
+    headers['Authorization'] = 'Basic ' + Buffer.from(`${creds.username}:${creds.password}`).toString('base64')
+  }
+  try {
+    const res = await fetch(
+      `https://musicbrainz.org/ws/2/release/${releaseId}?inc=artist-credits+release-groups+labels+media&fmt=json`,
+      { headers }
+    )
+    if (!res.ok) return null
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rel: any = await res.json()
+
+    const ac: any[] = rel['artist-credit'] ?? []
+    const albumArtist = ac.map(x => typeof x === 'string' ? x : (x as { artist?: { name: string } }).artist?.name ?? '').join('')
+
+    const labelInfo: any[] = rel['label-info'] ?? []
+    const firstLabel = labelInfo.find((li: any) => li.label?.name)
+    const labelName = firstLabel?.label?.name ?? null
+    const labelCatalogNo = firstLabel?.['catalog-number'] ?? null
+
+    return {
+      id: rel.id,
+      title: rel.title ?? '',
+      date: rel.date ?? '',
+      releaseGroupId: rel['release-group']?.id ?? '',
+      albumArtist,
+      labelName,
+      labelCatalogNo,
+      country: rel.country ?? null,
+      totalTracks: (rel.media ?? []).reduce((s: number, m: any) => s + (m['track-count'] ?? 0), 0),
+    }
+  } catch {
+    return null
+  }
+}
+
+interface RefetchResult {
+  album: string
+  albumartist: string
+  releaseId: string | null
+  healthBefore: number
+  healthAfter: number
+  nWritten: number
+  nSkipped: number
+  diff: number
+  skippedPaths: string[]
+  error?: string
+}
+
+export async function refetchAlbums(
+  filePaths: string[],
+  config: Config,
+  emit: (event: RefetchEvent) => void,
+  dryRun = false
+): Promise<RefetchResult[]> {
+  const db = getDb()
+  const ts = config.tagSettings ?? {}
+  const creds = config.musicbrainz?.username
+    ? { username: config.musicbrainz.username, password: config.musicbrainz.password }
+    : undefined
+
+  // Rate limit MusicBrainz: 1 req/s anonymous, 250ms authenticated
+  const acquireMB = makeRateLimiter(creds ? 250 : 1100)
+
+  // Load current DB rows for all paths
+  const rows: TrackRow[] = []
+  for (const p of filePaths) {
+    const row = getTrackByPath(db, p)
+    if (row) rows.push(row)
+  }
+
+  const groups = groupByAlbum(rows)
+  const results: RefetchResult[] = []
+
+  for (const group of groups) {
+    emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'running' })
+
+    let result: RefetchResult = {
+      album: group.album,
+      albumartist: group.albumartist,
+      releaseId: group.releaseId,
+      healthBefore: 0,
+      healthAfter: 0,
+      nWritten: 0,
+      nSkipped: 0,
+      diff: 0,
+      skippedPaths: [],
+    }
+
+    try {
+      // ── Step 1: resolve MusicBrainz release ─────────────────────────
+      emit({ path: group.paths[0], step: 'resolve', status: 'running' })
+
+      let release: ReleaseDetails | null = null
+
+      if (group.releaseId) {
+        release = await fetchReleaseDetails(group.releaseId, creds)
+        await acquireMB()
+      } else {
+        try {
+          const candidates = await lookupReleasesText(group.albumartist, group.album, creds, 10)
+          await acquireMB()
+          if (candidates.length > 0) {
+            const best = candidates[0]
+            release = await fetchReleaseDetails(best.id, creds)
+            await acquireMB()
+          }
+        } catch (e) {
+          emit({ path: group.paths[0], step: 'resolve', status: 'warn', message: (e as Error).message })
+        }
+      }
+
+      if (!release) {
+        emit({ path: group.paths[0], step: 'resolve', status: 'error', message: 'No MusicBrainz release found' })
+        result.skippedPaths = group.paths
+        result.nSkipped = group.paths.length
+        emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'skipped', message: 'No MB release found' })
+        results.push(result)
+        continue
+      }
+
+      emit({ path: group.paths[0], step: 'resolve', status: 'ok', message: release.title })
+
+      // ── Step 2: build proposed tags from release ─────────────────────
+      emit({ path: group.paths[0], step: 'tags', status: 'running' })
+
+      const year = release.date ? release.date.slice(0, 4) : ''
+      const proposedTags: Record<string, string> = {
+        album: release.title,
+        albumartist: release.albumArtist || group.albumartist,
+        date: year,
+      }
+      if (release.labelName) proposedTags.label = release.labelName
+      if (release.labelCatalogNo) proposedTags.catalognumber = release.labelCatalogNo
+
+      emit({ path: group.paths[0], step: 'tags', status: 'ok' })
+
+      // ── Step 3: cover art ───────────────────────────────────────────
+      emit({ path: group.paths[0], step: 'coverart', status: 'running' })
+
+      let coverFetched = false
+      try {
+        const cover = await fetchCoverArt(
+          { releaseId: release.id, releaseGroupId: release.releaseGroupId || null },
+          '-1200'
+        )
+        if (cover && !dryRun) {
+          for (const p of group.paths) {
+            try {
+              await addEmbeddedArt(p, cover.data, cover.mimeType, 3, config.bins)
+            } catch {
+              // per-file art failure is non-fatal
+            }
+          }
+          coverFetched = true
+        }
+      } catch (e) {
+        emit({ path: group.paths[0], step: 'coverart', status: 'warn', message: (e as Error).message })
+      }
+      emit({ path: group.paths[0], step: 'coverart', status: coverFetched ? 'ok' : 'warn', message: coverFetched ? 'Cover art embedded' : 'No cover art found' })
+
+      // ── Step 4 & 5: write tags + recompute health ───────────────────
+      emit({ path: group.paths[0], step: 'write', status: 'running' })
+
+      let nWritten = 0
+      let nSkipped = 0
+      const skippedPaths: string[] = []
+
+      for (const t of group.tracks) {
+        try {
+          let tags: Record<string, unknown> = {}
+          try { tags = JSON.parse(t.tags_json || '{}') } catch { /* keep empty */ }
+
+          // Merge proposed album-level tags
+          const merged: Record<string, string> = {}
+          for (const [k, v] of Object.entries(tags)) {
+            merged[k] = Array.isArray(v) ? (v[0] ?? '') : String(v)
+          }
+          for (const [k, v] of Object.entries(proposedTags)) {
+            if (v !== '' && v !== null && v !== undefined) merged[k] = v
+          }
+
+          // Ensure MusicBrainz IDs are present
+          if (release.id) merged.musicbrainz_releaseid = release.id
+          if (release.releaseGroupId) merged.musicbrainz_releasegroupid = release.releaseGroupId
+
+          const tagsJson = JSON.stringify(merged)
+
+          // Health before (from existing DB row)
+          const hasCoverArtBefore = t.has_cover_art === 1
+          const healthBefore = computeHealth(t.tags_json, hasCoverArtBefore, ts)
+          result.healthBefore = Math.max(result.healthBefore, healthBefore)
+
+          if (!dryRun) {
+            const driver = driverFor(t.path)
+            await driver.writeTags(t.path, merged)
+            await rescanFile(t.path, driver)
+          }
+
+          // Health after
+          const hasCoverArtAfter = coverFetched || t.has_cover_art === 1
+          const healthAfter = computeHealth(tagsJson, hasCoverArtAfter, ts)
+          result.healthAfter = Math.max(result.healthAfter, healthAfter)
+
+          nWritten++
+        } catch (e) {
+          nSkipped++
+          skippedPaths.push(t.path)
+          emit({ path: t.path, step: 'write', status: 'error', message: (e as Error).message })
+        }
+      }
+
+      result.nWritten = nWritten
+      result.nSkipped = nSkipped
+      result.skippedPaths = skippedPaths
+      result.diff = result.healthAfter - result.healthBefore
+
+      emit({ path: group.paths[0], step: 'write', status: 'ok', message: `${nWritten} written, ${nSkipped} skipped` })
+      emit({ path: group.paths[0], phase: 'done', album: group.album, healthBefore: result.healthBefore, healthAfter: result.healthAfter, nWritten, nSkipped, diff: result.diff })
+      emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'done' })
+
+    } catch (e) {
+      emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'error', message: (e as Error).message })
+    }
+
+    results.push(result)
+  }
+
+  return results
+}

@@ -15,11 +15,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 import { readConfig, writeConfig, Config } from './config.js'
 import { initDrivers, driverFor } from './drivers/index.js'
 import { CliTagDriver } from './drivers/CliTagDriver.js'
-import { getDb, getAllTracks, getLibraryTree, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath } from './db.js'
+import { getDb, getAllTracks, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath } from './db.js'
 import { scanLibrary, rebuildLibrary, rescanFile } from './scanner.js'
 import { generateFingerprint, generateFingerprintsBatch } from './fingerprint.js'
 import { downloadUrlToInbox, saveUploadedFile, saveUploadedZip, type IngestEvent } from './inbox-ingest.js'
 import { processFiles, hasEmbeddedArt, type ProcessEvent } from './pipeline/process.js'
+import { refetchAlbums, type RefetchEvent } from './pipeline/refetchAlbums.js'
 import { runReplayGain } from './pipeline/replaygain.js'
 import { promoteFiles } from './pipeline/promote.js'
 import { startBatchJob, waitForBatchJob, snapshotJob, listBatchJobs, getBatchJob, dismissBatchJob } from './batch.js'
@@ -1321,6 +1322,81 @@ async function start() {
   app.get('/api/library/tree', async () => {
     const db = getDb()
     return getLibraryTree(db)
+  })
+
+  // --- Library album list (health rollup) ---
+  app.get<{ Querystring: { unhealthy?: string } }>('/api/library/albums', async (req, reply) => {
+    const db = getDb()
+    if (req.query.unhealthy === '1') {
+      const rows = getUnhealthyAlbums(db)
+      return { albums: rows, total: rows.length }
+    }
+    // Full album list: group all tracks by albumartist + album
+    const rows = getAllTracks(db)
+    const byAlbum = new Map<string, {
+      albumartist: string; album: string; date: string | null; genre: string | null;
+      health_score: number; n_tracks: number; missing_cover: number;
+      missing_duration: number; missing_genre: number; missing_tracknumber: number;
+      missing_discnumber: number
+    }>()
+    for (const row of rows) {
+      const key = `${row.albumartist || row.artist}\u0000${row.album || 'Unknown Album'}`
+      const existing = byAlbum.get(key)
+      const tags: Record<string, unknown> = JSON.parse(row.tags_json || '{}')
+      const hasCover = row.has_cover_art === 1
+      const score = computeHealth(row.tags_json, hasCover, config.tagSettings ?? {})
+      if (!existing) {
+        byAlbum.set(key, {
+          albumartist: row.albumartist || row.artist || 'Unknown Artist',
+          album: row.album || 'Unknown Album',
+          date: row.date ?? null,
+          genre: row.genre ?? null,
+          health_score: score,
+          n_tracks: 1,
+          missing_cover: hasCover ? 0 : 1,
+          missing_duration: row.duration == null ? 1 : 0,
+          missing_genre: row.genre == null ? 1 : 0,
+          missing_tracknumber: row.tracknumber == null ? 1 : 0,
+          missing_discnumber: row.discnumber == null ? 1 : 0,
+        })
+      } else {
+        existing.n_tracks++
+        existing.health_score = Math.min(existing.health_score, score)
+        if (!hasCover) existing.missing_cover++
+        if (row.duration == null) existing.missing_duration++
+        if (row.genre == null) existing.missing_genre++
+        if (row.tracknumber == null) existing.missing_tracknumber++
+        if (row.discnumber == null) existing.missing_discnumber++
+      }
+    }
+    return { albums: [...byAlbum.values()].sort((a, b) => a.health_score - b.health_score), total: byAlbum.size }
+  })
+
+  // --- Library refetch albums (targeted MB + cover art, no fingerprint) ---
+  app.post<{ Body: { paths: string[]; dryRun?: boolean } }>('/api/library/refetch-albums', async (req, reply) => {
+    const { paths, dryRun = false } = req.body
+    if (!paths?.length) { reply.code(400); return { error: 'paths required' } }
+
+    reply.hijack()
+    const raw = reply.raw
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+    })
+
+    const send = (event: RefetchEvent) => {
+      if (!raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`)
+    }
+
+    try {
+      const config = await readConfig()
+      await refetchAlbums(paths, config, send, dryRun)
+    } catch (err: unknown) {
+      send({ path: '', phase: 'album', album: '', status: 'error', message: (err as Error).message })
+    } finally {
+      if (!raw.writableEnded) raw.end()
+    }
   })
 
   // --- Library Fix (run pipeline on existing library files, no promote) ---
