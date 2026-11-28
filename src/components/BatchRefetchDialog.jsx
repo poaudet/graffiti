@@ -89,7 +89,7 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
   const applyAlbum = (representativePath, albumPaths) => {
     setStatuses(previous => ({
       ...previous,
-      [representativePath]: { ...previous[representativePath], status: 'queued', previewed: false },
+      [representativePath]: { ...previous[representativePath], status: 'queued' },
     }))
     run(albumPaths, false)
   }
