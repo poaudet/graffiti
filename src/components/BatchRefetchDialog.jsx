@@ -19,7 +19,7 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
   const [statuses, setStatuses] = React.useState(() => checkpoint?.statuses ?? {})
   const [running, setRunning] = React.useState(false)
   const [started, setStarted] = React.useState(() => Boolean(checkpoint?.statuses && Object.keys(checkpoint.statuses).length))
-  const [dryRun, setDryRun] = React.useState(() => Boolean(checkpoint?.dryRun))
+  const [dryRun, setDryRun] = React.useState(() => checkpoint ? Boolean(checkpoint.dryRun) : true)
   const [error, setError] = React.useState(null)
 
   const callbackRef = React.useRef(onComplete)
@@ -45,7 +45,22 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
             [event.path]: { ...previous[event.path], album: event.album, status: event.status, message: event.message },
           }))
         } else if (event.phase === 'done') {
-          setStatuses(previous => ({ ...previous, [event.path]: { ...previous[event.path], album: event.album, status: 'done', healthBefore: event.healthBefore, healthAfter: event.healthAfter, diff: event.diff, nWritten: event.nWritten, nSkipped: event.nSkipped } }))
+          setStatuses(previous => ({
+            ...previous,
+            [event.path]: {
+              ...previous[event.path],
+              album: event.album,
+              albumartist: event.albumartist,
+              paths: event.paths,
+              status: 'done',
+              previewed: dryRunOverride,
+              healthBefore: event.healthBefore,
+              healthAfter: event.healthAfter,
+              diff: event.diff,
+              nWritten: event.nWritten,
+              nSkipped: event.nSkipped,
+            },
+          }))
         }
       }
     } catch (e) {
@@ -71,11 +86,12 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
   const statusEntries = Object.entries(statuses)
   const doneCount = statusEntries.filter(([, s]) => ['done', 'skipped'].includes(s.status)).length
 
-  const applyPreview = () => {
-    setDryRun(false)
-    setStatuses({})
-    setEvents([])
-    run(paths, false)
+  const applyAlbum = (representativePath, albumPaths) => {
+    setStatuses(previous => ({
+      ...previous,
+      [representativePath]: { ...previous[representativePath], status: 'queued', previewed: false },
+    }))
+    run(albumPaths, false)
   }
 
   const resume = async () => {
@@ -121,9 +137,10 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
           {statusEntries.map(([path, item]) => {
             return (
               <div key={path} style={{ padding: '8px 10px', borderBottom: '1px solid var(--line-soft)', display: 'flex', gap: 10, alignItems: 'baseline' }}>
-                <span style={{ flex: 1, fontSize: 12 }}>{item.album || path}</span>
-                <span style={{ color: STATUS_COLOR[item.status] || 'var(--ink-4)', fontSize: 10, textTransform: 'uppercase' }}>{item.status}</span>
+                <span style={{ flex: 1, fontSize: 12 }}>{item.albumartist ? `${item.albumartist} — ` : ''}{item.album || path}</span>
+                <span style={{ color: STATUS_COLOR[item.status] || 'var(--ink-4)', fontSize: 10, textTransform: 'uppercase' }}>{item.previewed ? 'preview' : item.status}</span>
                 {item.healthAfter != null && <span style={{ color: item.diff > 0 ? 'var(--green)' : 'var(--ink-3)', fontSize: 10 }}>{item.healthBefore}% → {item.healthAfter}% · {item.nWritten} updated · {item.nSkipped} skipped</span>}
+                {dryRun && item.previewed && item.paths?.length > 0 && <button className="btn primary" disabled={running} onClick={() => applyAlbum(path, item.paths)} style={{ padding: '3px 8px', fontSize: 10 }}>Apply album</button>}
                 {item.message && <span style={{ color: 'var(--ink-4)', fontSize: 10 }}>{item.message}</span>}
               </div>
             )
@@ -137,7 +154,7 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
         <div style={{ padding: '12px 20px', borderTop: '1.5px solid var(--line)', display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-2)' }}>
           {!started && <button className="btn primary" disabled={!paths.length} onClick={() => run(paths)}>Start refetch</button>}
           {!running && started && !dryRun && <button className="btn" onClick={resume}>Resume unfinished</button>}
-          {!running && started && dryRun && doneCount > 0 && <button className="btn primary" onClick={applyPreview}>Apply preview</button>}
+          {!running && started && dryRun && doneCount > 0 && <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>Apply each previewed album separately.</span>}
           {running && <button className="btn ghost" disabled>Running…</button>}
           {!running && started && <button className="btn" onClick={onClose}>Close</button>}
           <span style={{ flex: 1 }} />

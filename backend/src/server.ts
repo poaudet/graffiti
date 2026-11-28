@@ -1342,7 +1342,6 @@ async function start() {
     for (const row of rows) {
       const key = `${row.albumartist || row.artist}\u0000${row.album || 'Unknown Album'}`
       const existing = byAlbum.get(key)
-      const tags: Record<string, unknown> = JSON.parse(row.tags_json || '{}')
       const hasCover = row.has_cover_art === 1
       const score = computeHealth(row.tags_json, hasCover, config.tagSettings ?? {})
       if (!existing) {

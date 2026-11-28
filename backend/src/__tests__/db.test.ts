@@ -97,6 +97,15 @@ describe('db — getUnhealthyAlbums', () => {
     assert.equal(result[0].missing_discnumber, 1)
   })
 
+  test('separates null albumartist rows by their track artist', () => {
+    upsertTrack(db, makeTrack({ path: '/a/1.flac', artist: 'Artist A', albumartist: null, album: 'Same Title', health_score: 60, has_cover_art: 0 }))
+    upsertTrack(db, makeTrack({ path: '/b/1.flac', artist: 'Artist B', albumartist: null, album: 'Same Title', health_score: 70, has_cover_art: 0 }))
+    const result = getUnhealthyAlbums(db)
+    assert.equal(result.length, 2)
+    assert.deepEqual(result.map(row => row.albumartist).sort(), ['Artist A', 'Artist B'])
+    assert.ok(result.every(row => row.n_tracks === 1))
+  })
+
   test('groups by albumartist + album, worst health wins', () => {
     upsertTrack(db, makeTrack({ path: '/a/1.flac', albumartist: 'A', album: 'Same', health_score: 100, has_cover_art: 1, tags_json: '{"title":"T","artist":"A","album":"Same","tracknumber":"1","date":"2020"}' }))
     upsertTrack(db, makeTrack({ path: '/a/2.flac', albumartist: 'A', album: 'Same', health_score: 43, has_cover_art: 0, duration: null, tags_json: '{"title":"T2","artist":"A","album":"Same","tracknumber":"2"}' }))

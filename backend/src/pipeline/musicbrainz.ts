@@ -45,7 +45,8 @@ export async function lookupReleasesText(
   artist: string,
   album: string,
   creds?: { username: string; password: string },
-  limit = 10
+  limit = 10,
+  beforeRequest?: () => Promise<void>
 ): Promise<MBReleaseCandidate[]> {
   const headers: Record<string, string> = {
     'User-Agent': 'GraffitiTagger/1.0 ( https://github.com/graffiti-tagger )',
@@ -59,6 +60,8 @@ export async function lookupReleasesText(
     album  ? `release:"${album.replace(/"/g, '')}"` : '',
   ].filter(Boolean).join(' AND ')
   if (!parts) return []
+  // Acquire the shared MusicBrainz limiter immediately before issuing the request.
+  await beforeRequest?.()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const res = await fetch(
     `https://musicbrainz.org/ws/2/release?query=${encodeURIComponent(parts)}&fmt=json&limit=${limit}&inc=artist-credits+media`,

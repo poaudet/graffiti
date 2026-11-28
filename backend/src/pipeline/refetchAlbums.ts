@@ -5,7 +5,7 @@ import { addEmbeddedArt } from '../art.js'
 import { driverFor } from '../drivers/index.js'
 import { getDb, getTrackByPath, TrackRow } from '../db.js'
 import { computeHealth } from './health.js'
-import { makeRateLimiter, hasEmbeddedArt } from './process.js'
+import { makeRateLimiter } from './process.js'
 import { rescanFile } from '../scanner.js'
 import type { Config } from '../config.js'
 
@@ -14,10 +14,32 @@ export type RefetchStep = 'resolve' | 'tags' | 'coverart' | 'health' | 'write'
 export type RefetchEvent =
   | { path: string; phase: 'album'; album: string; status: 'running' | 'done' | 'skipped' | 'error'; message?: string }
   | { path: string; step: RefetchStep; status: 'running' | 'ok' | 'warn' | 'error'; message?: string }
-  | { path: string; phase: 'done'; album: string; healthBefore: number; healthAfter: number; nWritten: number; nSkipped: number; diff: number }
+  | { path: string; phase: 'done'; album: string; albumartist: string; paths: string[]; healthBefore: number; healthAfter: number; nWritten: number; nSkipped: number; diff: number }
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+export function normalizeMusicBrainzText(value: string): string {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+export function findExactReleaseCandidate(
+  candidates: MBReleaseCandidate[],
+  artist: string,
+  album: string
+): MBReleaseCandidate | undefined {
+  const normalizedArtist = normalizeMusicBrainzText(artist)
+  const normalizedAlbum = normalizeMusicBrainzText(album)
+  return candidates.find(candidate =>
+    normalizeMusicBrainzText(candidate.title) === normalizedAlbum &&
+    normalizeMusicBrainzText(candidate.artist) === normalizedArtist
+  )
+}
+
+export function preserveMorePreciseDate(existing: string | undefined, proposed: string): string {
+  const precision = (date: string) => /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(date) ? date.length : 0
+  return existing && precision(existing) > precision(proposed) ? existing : proposed
 }
 
 function firstStr(tags: Record<string, unknown>, key: string): string | null {
@@ -81,7 +103,8 @@ function groupByAlbum(tracks: TrackRow[]): AlbumGroup[] {
 
 async function fetchReleaseDetails(
   releaseId: string,
-  creds: { username: string; password: string } | undefined
+  creds: { username: string; password: string } | undefined,
+  acquireMB: () => Promise<void>
 ): Promise<ReleaseDetails | null> {
   const headers: Record<string, string> = {
     'User-Agent': 'GraffitiTagger/1.0 ( https://github.com/graffiti-tagger )',
@@ -91,6 +114,7 @@ async function fetchReleaseDetails(
     headers['Authorization'] = 'Basic ' + Buffer.from(`${creds.username}:${creds.password}`).toString('base64')
   }
   try {
+    await acquireMB()
     const res = await fetch(
       `https://musicbrainz.org/ws/2/release/${releaseId}?inc=artist-credits+release-groups+labels+media&fmt=json`,
       { headers }
@@ -183,17 +207,12 @@ export async function refetchAlbums(
       let release: ReleaseDetails | null = null
 
       if (group.releaseId) {
-        release = await fetchReleaseDetails(group.releaseId, creds)
-        await acquireMB()
+        release = await fetchReleaseDetails(group.releaseId, creds, acquireMB)
       } else {
         try {
-          const candidates = await lookupReleasesText(group.albumartist, group.album, creds, 10)
-          await acquireMB()
-          if (candidates.length > 0) {
-            const best = candidates[0]
-            release = await fetchReleaseDetails(best.id, creds)
-            await acquireMB()
-          }
+          const candidates = await lookupReleasesText(group.albumartist, group.album, creds, 10, acquireMB)
+          const best = findExactReleaseCandidate(candidates, group.albumartist, group.album)
+          if (best) release = await fetchReleaseDetails(best.id, creds, acquireMB)
         } catch (e) {
           emit({ path: group.paths[0], step: 'resolve', status: 'warn', message: (e as Error).message })
         }
@@ -213,11 +232,11 @@ export async function refetchAlbums(
       // ── Step 2: build proposed tags from release ─────────────────────
       emit({ path: group.paths[0], step: 'tags', status: 'running' })
 
-      const year = release.date ? release.date.slice(0, 4) : ''
+      const releaseDate = release.date || ''
       const proposedTags: Record<string, string> = {
         album: release.title,
         albumartist: release.albumArtist || group.albumartist,
-        date: year,
+        date: releaseDate,
       }
       if (release.labelName) proposedTags.label = release.labelName
       if (release.labelCatalogNo) proposedTags.catalognumber = release.labelCatalogNo
@@ -228,6 +247,8 @@ export async function refetchAlbums(
       emit({ path: group.paths[0], step: 'coverart', status: 'running' })
 
       let coverFetched = false
+      const coverEmbeddedPaths = new Set<string>()
+      const coverFailedPaths: string[] = []
       try {
         const cover = await fetchCoverArt(
           { releaseId: release.id, releaseGroupId: release.releaseGroupId || null },
@@ -239,8 +260,10 @@ export async function refetchAlbums(
             for (const p of group.paths) {
               try {
                 await addEmbeddedArt(p, cover.data, cover.mimeType, 3, config.bins)
-              } catch {
-                // per-file art failure is non-fatal
+                coverEmbeddedPaths.add(p)
+              } catch (e) {
+                coverFailedPaths.push(p)
+                emit({ path: p, step: 'coverart', status: 'warn', message: 'Cover art embedding failed: ' + (e as Error).message })
               }
             }
           }
@@ -248,7 +271,15 @@ export async function refetchAlbums(
       } catch (e) {
         emit({ path: group.paths[0], step: 'coverart', status: 'warn', message: (e as Error).message })
       }
-      emit({ path: group.paths[0], step: 'coverart', status: coverFetched ? 'ok' : 'warn', message: coverFetched ? (dryRun ? 'Cover art found (preview)' : 'Cover art embedded') : 'No cover art found' })
+      const coverStatus = coverFetched && (dryRun || coverFailedPaths.length === 0) ? 'ok' : 'warn'
+      const coverMessage = !coverFetched
+        ? 'No cover art found'
+        : dryRun
+          ? 'Cover art found (preview)'
+          : coverFailedPaths.length > 0
+            ? 'Cover art embedded for ' + coverEmbeddedPaths.size + '/' + group.paths.length + ' tracks; ' + coverFailedPaths.length + ' failed'
+            : 'Cover art embedded'
+      emit({ path: group.paths[0], step: 'coverart', status: coverStatus, message: coverMessage })
 
       // ── Step 4 & 5: write tags + recompute health ───────────────────
       emit({ path: group.paths[0], step: 'write', status: 'running' })
@@ -268,7 +299,8 @@ export async function refetchAlbums(
             merged[k] = Array.isArray(v) ? (v[0] ?? '') : String(v)
           }
           for (const [k, v] of Object.entries(proposedTags)) {
-            if (v !== '' && v !== null && v !== undefined) merged[k] = v
+            if (v === '' || v === null || v === undefined) continue
+            merged[k] = k === 'date' ? preserveMorePreciseDate(merged[k], v) : v
           }
 
           // Ensure MusicBrainz IDs are present
@@ -289,7 +321,7 @@ export async function refetchAlbums(
           }
 
           // Health after
-          const hasCoverArtAfter = coverFetched || t.has_cover_art === 1
+          const hasCoverArtAfter = (dryRun && coverFetched) || coverEmbeddedPaths.has(t.path) || t.has_cover_art === 1
           const healthAfter = computeHealth(tagsJson, hasCoverArtAfter, ts)
           result.healthAfter = Math.min(result.healthAfter, healthAfter)
 
@@ -308,7 +340,7 @@ export async function refetchAlbums(
       result.diff = result.healthAfter - result.healthBefore
 
       emit({ path: group.paths[0], step: 'write', status: 'ok', message: `${nWritten} written, ${nSkipped} skipped` })
-      emit({ path: group.paths[0], phase: 'done', album: group.album, healthBefore: result.healthBefore, healthAfter: result.healthAfter, nWritten, nSkipped, diff: result.diff })
+      emit({ path: group.paths[0], phase: 'done', album: group.album, albumartist: group.albumartist, paths: group.paths, healthBefore: result.healthBefore, healthAfter: result.healthAfter, nWritten, nSkipped, diff: result.diff })
       emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'done' })
 
     } catch (e) {

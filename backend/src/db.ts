@@ -58,10 +58,11 @@ function migrate(db: Database.Database): void {
       last_checked_at INTEGER
     );
 
-    CREATE VIEW IF NOT EXISTS v_albums_below_full_health AS
+    DROP VIEW IF EXISTS v_albums_below_full_health;
+    CREATE VIEW v_albums_below_full_health AS
     SELECT
-      COALESCE(albumartist, artist) AS albumartist,
-      album,
+      COALESCE(albumartist, artist, 'Unknown Artist') AS albumartist,
+      COALESCE(album, 'Unknown Album') AS album,
       MIN(date) AS date,
       MIN(genre) AS genre,
       MIN(health_score) AS health_score,
@@ -72,7 +73,7 @@ function migrate(db: Database.Database): void {
       SUM(CASE WHEN tracknumber IS NULL THEN 1 ELSE 0 END) AS missing_tracknumber,
       SUM(CASE WHEN discnumber IS NULL THEN 1 ELSE 0 END) AS missing_discnumber
     FROM tracks
-    GROUP BY albumartist, album
+    GROUP BY COALESCE(albumartist, artist, 'Unknown Artist'), COALESCE(album, 'Unknown Album')
     HAVING MIN(health_score) < 100
     ORDER BY health_score ASC;
   `)
