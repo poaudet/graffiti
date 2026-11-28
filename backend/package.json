@@ -7,7 +7,7 @@
     "dev": "set -a; [ -f ../.env ] && . ../.env; set +a; tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "npm run test:node && npx --yes vitest@4.1.12 run src/__tests__/watcher.test.ts src/pipeline/__tests__/coverart.test.ts",
+    "test": "npm run test:node && vitest run src/__tests__/watcher.test.ts src/pipeline/__tests__/coverart.test.ts",
     "test:node": "node --import tsx/esm --test $(find src -name '*.test.ts' ! -path 'src/__tests__/watcher.test.ts' ! -path 'src/pipeline/__tests__/coverart.test.ts')"
   },
   "dependencies": {
@@ -24,6 +24,7 @@
     "@types/node": "^22.0.0",
     "@types/unzipper": "^0.10.11",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "vitest": "^4.1.12"
   }
 }
