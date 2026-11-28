@@ -4,6 +4,8 @@ import { TopNav, StatusBar, Pill } from '../components/shell.jsx'
 import { TAGS, CORE_FIELD_TAGS } from '../data/tags.js'
 import { ID3_GENRES_SORTED } from '../data/id3genres.js'
 import FixDialog from '../components/FixDialog.jsx'
+import UnhealthyAlbumsPanel from '../components/UnhealthyAlbumsPanel.jsx'
+import BatchRefetchDialog from '../components/BatchRefetchDialog.jsx'
 
 // Column widths for tags that need specific sizing in the grid
 const COL_WIDTHS = {
@@ -98,6 +100,8 @@ const LibraryGrid = ({ onAddMusic }) => {
   const [selected, setSelected] = React.useState(new Set())
   const [colWidths, setColWidths] = React.useState(initWidths)
   const [fixState, setFixState] = React.useState(null)
+  const [unhealthyOnly, setUnhealthyOnly] = React.useState(false)
+  const [batchPaths, setBatchPaths] = React.useState(null)
   const [tagSettings, setTagSettings] = React.useState({})
   const dragState = React.useRef(null)
 
@@ -292,13 +296,28 @@ const LibraryGrid = ({ onAddMusic }) => {
 
       {/* Toolbar */}
       <div style={{ height: 44, padding: "0 18px", display: "flex", alignItems: "center", gap: 10, background: "var(--bg-1)", borderBottom: "1.5px solid var(--line)", flex: "0 0 auto" }}>
-        <span style={{ fontFamily: "var(--f-display)", fontSize: 13, letterSpacing: "0.04em" }}>GRID</span>
+        <span style={{ fontFamily: "var(--f-display)", fontSize: 13, letterSpacing: "0.04em" }}>{unhealthyOnly ? "UNHEALTHY ALBUMS" : "GRID"}</span>
         <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
           {loading ? "Loading…" : `${rows.length} of ${tracks.length} tracks`}
           {selectedCount > 0 && <span style={{ color: "var(--cyan)", marginLeft: 8 }}>· {selectedCount} selected</span>}
         </span>
         <span style={{ flex: 1 }} />
-        <div style={{ position: "relative" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap" }}>
+          <input type="checkbox" checked={unhealthyOnly} onChange={e => setUnhealthyOnly(e.target.checked)} style={{ accentColor: "var(--green)" }} />
+          Albums below 100% health
+        </label>
+        {!unhealthyOnly && <button className="btn primary sm" onClick={async () => {
+          try {
+            const [albumResponse, trackResponse] = await Promise.all([fetch('/api/library/albums?unhealthy=1'), fetch('/api/library/tracks')])
+            if (!albumResponse.ok || !trackResponse.ok) throw new Error('Unable to load unhealthy albums')
+            const albums = (await albumResponse.json()).albums ?? []
+            const tracks = (await trackResponse.json()).tracks ?? []
+            const keys = new Set(albums.map(a => `${a.albumartist || ''}\u0000${a.album || ''}`))
+            const paths = tracks.filter(t => keys.has(`${t.albumartist || t.artist || ''}\u0000${t.album || 'Unknown Album'}`)).map(t => t.path).filter(Boolean)
+            if (paths.length) setBatchPaths(paths)
+          } catch (e) { console.error(e); alert(e.message) }
+        }}>↻ Refetch unhealthy</button>}
+        {!unhealthyOnly && <div style={{ position: "relative" }}>
           <button className="btn sm" onClick={() => setColMenu(m => !m)}>
             ▦ Columns ({cols.length})
           </button>
@@ -327,13 +346,13 @@ const LibraryGrid = ({ onAddMusic }) => {
               </div>
             </div>
           )}
-        </div>
+        </div>}
         <button className="btn sm" onClick={() => { setFilters({}); setEmptyOnly(new Set()) }}>Clear filters</button>
       </div>
 
       {/* Grid */}
       <div style={{ flex: 1, overflow: "auto", background: "var(--bg-0)" }} onClick={() => colMenu && setColMenu(false)}>
-        <table style={{ borderCollapse: "collapse", fontSize: 13, tableLayout: "fixed", minWidth: "100%" }}>
+        {unhealthyOnly ? <UnhealthyAlbumsPanel /> : <table style={{ borderCollapse: "collapse", fontSize: 13, tableLayout: "fixed", minWidth: "100%" }}>
           <colgroup>
             <col style={{ width: CHECKBOX_COL_W }} />
             {cols.map(c => <col key={c.key} style={{ width: colWidths[c.key] ?? c.w }} />)}
@@ -582,7 +601,7 @@ const LibraryGrid = ({ onAddMusic }) => {
               )
             })}
           </tbody>
-        </table>
+         </table>}
       </div>
 
       {/* Pending operations bar */}
@@ -608,6 +627,14 @@ const LibraryGrid = ({ onAddMusic }) => {
         left={`Sort: ${sortKey} ${sortDir === "asc" ? "↑" : "↓"} · Filters: ${Object.values(filters).filter(Boolean).length + emptyOnly.size}`}
         right="Click a cell to edit · Enter to save · Esc to cancel"
       />
+
+      {batchPaths && (
+        <BatchRefetchDialog
+          paths={batchPaths}
+          onClose={() => setBatchPaths(null)}
+          onComplete={() => { fetchTracks(); window.dispatchEvent(new CustomEvent('gt:library-refresh')) }}
+        />
+      )}
 
       {fixState && (
         <FixDialog

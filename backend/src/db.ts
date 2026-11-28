@@ -57,6 +57,25 @@ function migrate(db: Database.Database): void {
       submitted_at    INTEGER NOT NULL,
       last_checked_at INTEGER
     );
+
+    DROP VIEW IF EXISTS v_albums_below_full_health;
+    CREATE VIEW v_albums_below_full_health AS
+    SELECT
+      COALESCE(albumartist, artist, 'Unknown Artist') AS albumartist,
+      COALESCE(album, 'Unknown Album') AS album,
+      MIN(date) AS date,
+      MIN(genre) AS genre,
+      MIN(health_score) AS health_score,
+      COUNT(*) AS n_tracks,
+      SUM(CASE WHEN has_cover_art = 0 THEN 1 ELSE 0 END) AS missing_cover,
+      SUM(CASE WHEN duration IS NULL THEN 1 ELSE 0 END) AS missing_duration,
+      SUM(CASE WHEN genre IS NULL THEN 1 ELSE 0 END) AS missing_genre,
+      SUM(CASE WHEN tracknumber IS NULL THEN 1 ELSE 0 END) AS missing_tracknumber,
+      SUM(CASE WHEN discnumber IS NULL THEN 1 ELSE 0 END) AS missing_discnumber
+    FROM tracks
+    GROUP BY COALESCE(albumartist, artist, 'Unknown Artist'), COALESCE(album, 'Unknown Album')
+    HAVING MIN(health_score) < 100
+    ORDER BY health_score ASC;
   `)
   // Additive migrations for existing databases
   try { db.exec(`ALTER TABLE tracks ADD COLUMN file_birthtime INTEGER`) } catch { /* already exists */ }
@@ -306,6 +325,27 @@ export function getLibraryTree(db: Database.Database): ArtistSummary[] {
             })),
         })),
     }))
+}
+
+export interface UnhealthyAlbum {
+  albumartist: string
+  album: string
+  date: string | null
+  genre: string | null
+  health_score: number
+  n_tracks: number
+  missing_cover: number
+  missing_duration: number
+  missing_genre: number
+  missing_tracknumber: number
+  missing_discnumber: number
+}
+
+export function getUnhealthyAlbums(db: Database.Database): UnhealthyAlbum[] {
+  const rows = db.prepare(
+    'SELECT * FROM v_albums_below_full_health'
+  ).all() as UnhealthyAlbum[]
+  return rows
 }
 
 // Translate lowercase vorbis comment keys (as stored in tags_json) to the

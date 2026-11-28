@@ -7,7 +7,7 @@ import {
   getTagPrefs, upsertTagPrefs, deleteTagPrefs,
   insertPendingSubmissions, getPendingSubmissions, hasPathInQueue,
   resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions,
-  getLibraryTree, trackToApiRow,
+  getLibraryTree, trackToApiRow, getUnhealthyAlbums,
 } from '../db.js'
 import type { Database } from 'better-sqlite3'
 
@@ -67,6 +67,57 @@ describe('db — upsertTrack / getTrackByPath', () => {
     const row = getTrackByPath(db, makeTrack().path)!
     assert.equal(row.tags_json, json)
   })
+})
+
+describe('db — getUnhealthyAlbums', () => {
+  beforeEach(() => { db = makeTestDb() })
+
+  test('returns empty array when no tracks', () => {
+    assert.deepEqual(getUnhealthyAlbums(db), [])
+  })
+
+  test('excludes albums at 100% health', () => {
+    upsertTrack(db, makeTrack({ path: '/a/1.flac', albumartist: 'A', album: 'Full Health', health_score: 100, has_cover_art: 1, tags_json: '{"title":"T","artist":"A","album":"Full Health","tracknumber":"1","date":"2020"}' }))
+    const result = getUnhealthyAlbums(db)
+    assert.equal(result.length, 0)
+  })
+
+  test('includes albums below 100% health with rollup counts', () => {
+    upsertTrack(db, makeTrack({ path: '/a/1.flac', albumartist: 'A', album: 'Sick', health_score: 71, has_cover_art: 0, duration: null, genre: null, tracknumber: null, discnumber: null, tags_json: '{"title":"T","artist":"A","album":"Sick"}' }))
+    upsertTrack(db, makeTrack({ path: '/a/2.flac', albumartist: 'A', album: 'Sick', health_score: 100, has_cover_art: 1, duration: '3:00', genre: 'Rock', tracknumber: '2', discnumber: '1', tags_json: '{"title":"T2","artist":"A","album":"Sick","tracknumber":"2","date":"2020"}' }))
+    const result = getUnhealthyAlbums(db)
+    assert.equal(result.length, 1)
+    assert.equal(result[0].album, 'Sick')
+    assert.equal(result[0].health_score, 71)
+    assert.equal(result[0].n_tracks, 2)
+    assert.equal(result[0].missing_cover, 1)
+    assert.equal(result[0].missing_duration, 1)
+    assert.equal(result[0].missing_genre, 1)
+    assert.equal(result[0].missing_tracknumber, 1)
+    assert.equal(result[0].missing_discnumber, 1)
+  })
+
+  test('separates null albumartist rows by their track artist', () => {
+    upsertTrack(db, makeTrack({ path: '/a/1.flac', artist: 'Artist A', albumartist: null, album: 'Same Title', health_score: 60, has_cover_art: 0 }))
+    upsertTrack(db, makeTrack({ path: '/b/1.flac', artist: 'Artist B', albumartist: null, album: 'Same Title', health_score: 70, has_cover_art: 0 }))
+    const result = getUnhealthyAlbums(db)
+    assert.equal(result.length, 2)
+    assert.deepEqual(result.map(row => row.albumartist).sort(), ['Artist A', 'Artist B'])
+    assert.ok(result.every(row => row.n_tracks === 1))
+  })
+
+  test('groups by albumartist + album, worst health wins', () => {
+    upsertTrack(db, makeTrack({ path: '/a/1.flac', albumartist: 'A', album: 'Same', health_score: 100, has_cover_art: 1, tags_json: '{"title":"T","artist":"A","album":"Same","tracknumber":"1","date":"2020"}' }))
+    upsertTrack(db, makeTrack({ path: '/a/2.flac', albumartist: 'A', album: 'Same', health_score: 43, has_cover_art: 0, duration: null, tags_json: '{"title":"T2","artist":"A","album":"Same","tracknumber":"2"}' }))
+    const result = getUnhealthyAlbums(db)
+    assert.equal(result.length, 1)
+    assert.equal(result[0].health_score, 43)
+    assert.equal(result[0].n_tracks, 2)
+  })
+})
+
+describe('db — upsertTrack null fields', () => {
+  beforeEach(() => { db = makeTestDb() })
 
   test('handles null optional fields', () => {
     upsertTrack(db, makeTrack({ title: null, artist: null, albumartist: null, album: null }))
