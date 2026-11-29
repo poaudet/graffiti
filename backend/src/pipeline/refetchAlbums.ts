@@ -62,14 +62,14 @@ interface ReleaseDetails {
 
 interface AlbumGroup {
   releaseId: string | null
+  releaseIds: string[]
   albumartist: string
   album: string
   paths: string[]
   tracks: TrackRow[]
 }
 
-function groupByAlbum(tracks: TrackRow[]): AlbumGroup[] {
-  const byRelease = new Map<string, AlbumGroup>()
+export function groupByAlbum(tracks: TrackRow[]): AlbumGroup[] {
   const byName = new Map<string, AlbumGroup>()
 
   for (const t of tracks) {
@@ -79,26 +79,28 @@ function groupByAlbum(tracks: TrackRow[]): AlbumGroup[] {
     const albumartist = t.albumartist || t.artist || 'Unknown Artist'
     const album = t.album || 'Unknown Album'
 
-    let group: AlbumGroup | undefined
-    if (releaseId) {
-      group = byRelease.get(releaseId)
-      if (!group) {
-        group = { releaseId, albumartist, album, paths: [], tracks: [] }
-        byRelease.set(releaseId, group)
+    const key = `${albumartist}\u0000${album}`
+    let group = byName.get(key)
+    if (!group) {
+      group = {
+        releaseId: releaseId ?? null,
+        releaseIds: releaseId ? [releaseId] : [],
+        albumartist,
+        album,
+        paths: [],
+        tracks: [],
       }
-    } else {
-      const key = `${albumartist}\u0000${album}`
-      group = byName.get(key)
-      if (!group) {
-        group = { releaseId: null, albumartist, album, paths: [], tracks: [] }
-        byName.set(key, group)
-      }
+      byName.set(key, group)
+    }
+    if (releaseId && !group.releaseIds.includes(releaseId)) {
+      group.releaseIds.push(releaseId)
+      if (!group.releaseId) group.releaseId = releaseId
     }
     group.paths.push(t.path)
     group.tracks.push(t)
   }
 
-  return [...byRelease.values(), ...byName.values()]
+  return [...byName.values()]
 }
 
 async function fetchReleaseDetails(
@@ -206,9 +208,19 @@ export async function refetchAlbums(
 
       let release: ReleaseDetails | null = null
 
-      if (group.releaseId) {
-        release = await fetchReleaseDetails(group.releaseId, creds, acquireMB)
-      } else {
+      // Try every release ID seen in this album group (tracks from different
+      // pressings of the same album may carry different MusicBrainz release IDs).
+      for (const rid of group.releaseIds) {
+        try {
+          release = await fetchReleaseDetails(rid, creds, acquireMB)
+          if (release) break
+        } catch {
+          // try the next release ID
+        }
+      }
+
+      // Fall back to a text search when no stored release ID resolved.
+      if (!release && group.releaseIds.length === 0) {
         try {
           const candidates = await lookupReleasesText(group.albumartist, group.album, creds, 10, acquireMB)
           const best = findExactReleaseCandidate(candidates, group.albumartist, group.album)
@@ -318,6 +330,18 @@ export async function refetchAlbums(
             const driver = driverFor(t.path)
             await driver.writeTags(t.path, merged)
             await rescanFile(t.path, driver)
+
+            // Verify the tags were actually persisted. readTags may throw or
+            // return an empty map if the write did not take effect.
+            const written: Record<string, unknown> = await driver.readTags(t.path).catch(() => ({} as Record<string, unknown>))
+            const persisted = Object.entries(merged).every(([k, v]) => {
+              const got = written[k]
+              if (got == null) return false
+              return Array.isArray(got) ? got.includes(v) : String(got) === v
+            })
+            if (!persisted) {
+              throw new Error(`Tags not persisted for ${t.path}`)
+            }
           }
 
           // Health after

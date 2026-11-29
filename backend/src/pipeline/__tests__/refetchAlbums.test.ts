@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { findExactReleaseCandidate, preserveMorePreciseDate } from '../refetchAlbums.js'
+import { findExactReleaseCandidate, preserveMorePreciseDate, groupByAlbum } from '../refetchAlbums.js'
 import type { MBReleaseCandidate } from '../musicbrainz.js'
 
 function candidate(overrides: Partial<MBReleaseCandidate> = {}): MBReleaseCandidate {
@@ -42,5 +42,52 @@ describe('album refetch date precision', () => {
   test('uses a more precise MusicBrainz date and fills a missing date', () => {
     assert.equal(preserveMorePreciseDate('1998', '1998-05-12'), '1998-05-12')
     assert.equal(preserveMorePreciseDate(undefined, '1998'), '1998')
+  })
+})
+
+describe('album refetch grouping', () => {
+  function track(overrides: Partial<import('../db.js').TrackRow> = {}): import('../db.js').TrackRow {
+    return {
+      id: 1,
+      path: '/music/album/track.flac',
+      format: 'flac',
+      file_size: 1000,
+      file_mtime: 1000,
+      file_birthtime: 1000,
+      title: 'Track',
+      artist: 'Artist',
+      albumartist: 'Artist',
+      album: 'Album',
+      tracknumber: '1',
+      discnumber: null,
+      date: '2000',
+      genre: null,
+      duration: '3:00',
+      tags_json: '{}',
+      scanned_at: 1000,
+      ...overrides,
+    }
+  }
+
+  test('groups tracks with the same albumartist+album but different release IDs into one group', () => {
+    const groups = groupByAlbum([
+      track({ path: '/a/1.flac', tags_json: JSON.stringify({ musicbrainz_releaseid: 'release-a' }) }),
+      track({ path: '/a/2.flac', tags_json: JSON.stringify({ musicbrainz_releaseid: 'release-b' }) }),
+      track({ path: '/a/3.flac', tags_json: '{}' }),
+    ])
+    assert.equal(groups.length, 1)
+    assert.equal(groups[0].paths.length, 3)
+    assert.equal(groups[0].releaseId, 'release-a')
+    assert.deepEqual(groups[0].releaseIds, ['release-a', 'release-b'])
+  })
+
+  test('keeps separate groups for different album/artist names', () => {
+    const groups = groupByAlbum([
+      track({ path: '/a/1.flac', albumartist: 'A', album: 'Album 1' }),
+      track({ path: '/b/1.flac', albumartist: 'A', album: 'Album 2' }),
+    ])
+    assert.equal(groups.length, 2)
+    assert.equal(groups[0].album, 'Album 1')
+    assert.equal(groups[1].album, 'Album 2')
   })
 })
