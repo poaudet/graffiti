@@ -15,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 import { readConfig, writeConfig, Config } from './config.js'
 import { initDrivers, driverFor } from './drivers/index.js'
 import { CliTagDriver } from './drivers/CliTagDriver.js'
-import { getDb, getAllTracks, countTracks, getTracksPage, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath, getTagSchema, getReadOnlyTagKeys } from './db.js'
+import { getDb, getAllTracks, countTracks, getTracksPage, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath, getTagSchema, getReadOnlyTagKeys, upsertTagDefinition, deleteTagDefinition, upsertTagGroup, deleteTagGroup, upsertTagVocabularyValue, deleteTagVocabularyValue } from './db.js'
 import { scanLibrary, rebuildLibrary, rescanFile } from './scanner.js'
 import { applyTrackQuery } from './trackQuery.js'
 import { generateFingerprint, generateFingerprintsBatch } from './fingerprint.js'
@@ -457,6 +457,9 @@ async function start() {
   app.post<{ Body: { path: string; tags: Record<string, string> } }>('/api/inbox/apply-tags', async (req, reply) => {
     const { path: filePath, tags } = req.body
     if (!filePath || !tags) { reply.code(400); return { error: 'path and tags required' } }
+    const ro = getReadOnlyTagKeys(getDb())
+    const blocked = Object.keys(tags ?? {}).filter(k => ro.has(k))
+    if (blocked.length) { reply.code(400); return { error: 'read-only tag(s) cannot be modified: ' + blocked.join(', ') } }
     try {
       const driver = driverFor(filePath)
       // Read existing tags and merge — only overwrite keys that have a non-empty value
@@ -1186,6 +1189,11 @@ async function start() {
     prefsToClear?: Array<{ path: string; tagKey: string }>
   } }>('/api/library/musicbrainz/apply-tags', async (req, reply) => {
     const { writes, prefsToSet, prefsToClear } = req.body
+    const ro = getReadOnlyTagKeys(getDb())
+    for (const w of writes ?? []) {
+      const blocked = Object.keys(w.tags ?? {}).filter(k => ro.has(k))
+      if (blocked.length) { reply.code(400); return { error: 'read-only tag(s) cannot be modified: ' + blocked.join(', ') } }
+    }
     try {
       for (const { path: filePath, tags } of writes ?? []) {
         const driver = driverFor(filePath)

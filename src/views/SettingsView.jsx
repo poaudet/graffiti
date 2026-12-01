@@ -106,6 +106,86 @@ const EXAMPLE_VALUES = {
   "%genre%": "Hardcore Punk", "%extension%": "flac",
 }
 
+const TagManagerPanel = () => {
+  const [open, setOpen] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+  const [msg, setMsg] = React.useState(null)
+  const [newKey, setNewKey] = React.useState("")
+  const [newLabel, setNewLabel] = React.useState("")
+  const [newGroup, setNewGroup] = React.useState("content")
+  const [newPlaceholder, setNewPlaceholder] = React.useState("")
+  const [vocabKey, setVocabKey] = React.useState("id3_genre")
+  const [vocabValue, setVocabValue] = React.useState("")
+
+  const call = async (method, url, body) => {
+    setBusy(true); setMsg(null)
+    try {
+      const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`)
+      await refreshTagSchema()
+      setMsg({ ok: true })
+    } catch (e) { setMsg({ error: e.message }) } finally { setBusy(false) }
+  }
+
+  if (!open) return (
+    <div style={{ marginBottom: 20 }}>
+      <button className="btn sm" onClick={() => setOpen(true)}>Manage tags, groups & vocabularies…</button>
+    </div>
+  )
+
+  return (
+    <div style={{ marginBottom: 24, padding: 14, background: "var(--bg-2)", border: "1.5px solid var(--line)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10 }}>
+        <div className="label" style={{ margin: 0, flex: 1 }}>Tag manager</div>
+        {msg && <span style={{ fontSize: 12, color: msg.error ? "var(--pink)" : "var(--green)" }}>{msg.error ?? "Saved"}</span>}
+        <button className="btn sm" onClick={() => setOpen(false)}>Close</button>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16 }}>
+        <div>
+          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Add / update tag</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <input className="field" placeholder="key (e.g. mood)" value={newKey} onChange={e => setNewKey(e.target.value)} />
+            <input className="field" placeholder="label (e.g. Mood)" value={newLabel} onChange={e => setNewLabel(e.target.value)} />
+            <select className="field" value={newGroup} onChange={e => setNewGroup(e.target.value)}>
+              {TAG_GROUPS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+            </select>
+            <input className="field" placeholder="placeholder (optional, e.g. %mood%)" value={newPlaceholder} onChange={e => setNewPlaceholder(e.target.value)} />
+            <button className="btn primary sm" disabled={busy || !newKey || !newLabel} onClick={() => call('PUT', '/api/tags/schema/definitions', {
+              key: newKey, label: newLabel, group: newGroup,
+              placeholder: newPlaceholder || null,
+              multi: { vorbis: true, id3: false, mp4: false },
+              standard: { vorbis: false, id3: false, mp4: false },
+              nativeKey: { vorbis: newKey.toUpperCase(), id3: 'TXXX:' + newKey.toUpperCase(), mp4: '----:com.apple.iTunes:' + newKey.toUpperCase() },
+            })}>Save tag</button>
+          </div>
+
+          <div style={{ fontSize: 12, fontWeight: 700, margin: "14px 0 6px" }}>Add vocabulary value</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <input className="field" placeholder="vocab key (e.g. id3_genre)" value={vocabKey} onChange={e => setVocabKey(e.target.value)} />
+            <input className="field" placeholder="value" value={vocabValue} onChange={e => setVocabValue(e.target.value)} />
+            <button className="btn sm" disabled={busy || !vocabKey || !vocabValue} onClick={async () => { await call('PUT', '/api/tags/schema/vocabularies', { vocabKey, value: vocabValue }); setVocabValue("") }}>Add value</button>
+          </div>
+        </div>
+
+        <div>
+          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Existing tags</div>
+          <div style={{ maxHeight: 260, overflowY: "auto", border: "1px solid var(--line-soft)" }}>
+            {TAGS_BY_GROUP && Object.values(TAGS_BY_GROUP).flat().map(t => (
+              <div key={t.key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 8px", borderBottom: "1px solid var(--line-soft)", fontSize: 12 }}>
+                <span style={{ fontFamily: "var(--f-mono)", color: "var(--ink-3)" }}>{t.key}</span>
+                <span style={{ flex: 1 }}>{t.label}</span>
+                {t.readOnly && <span style={{ fontSize: 10, color: "var(--ink-4)" }}>ro</span>}
+                <button className="btn ghost" style={{ padding: "0 6px", fontSize: 10 }} disabled={busy} onClick={() => call('DELETE', '/api/tags/schema/definitions', { key: t.key })}>×</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const SettingsView = ({ onAddMusic }) => {
   useTagSchemaVersion()
   const isMobile = useIsMobile()
@@ -560,6 +640,7 @@ const SettingsView = ({ onAddMusic }) => {
 
           {section === "tags" && (
             <div style={{ maxWidth: isMobile ? '100%' : 820 }}>
+              <TagManagerPanel />
               <div style={{ padding: "10px 14px", marginBottom: 20, background: "color-mix(in oklch, var(--yellow) 8%, transparent)", borderLeft: "3px solid var(--yellow)", display: "flex", alignItems: "center", gap: 12 }}>
                 <span style={{ fontSize: 13, color: "var(--ink-2)", flex: 1 }}>
                   Define which tags are required for a healthy track. Ignored tags are excluded from health scoring and can be stripped from library files on demand.

@@ -493,3 +493,12 @@ export function hydrateTagSchema(schema) {
   schemaVersion += 1
   for (const fn of schemaListeners) fn(schemaVersion)
 }
+
+// Re-fetch the schema from the API and hydrate. Used after runtime mutations.
+export async function refreshTagSchema() {
+  if (typeof fetch !== 'function') return
+  try {
+    const r = await fetch('/api/tags/schema')
+    if (r.ok) hydrateTagSchema(await r.json())
+  } catch { /* keep existing schema */ }
+}

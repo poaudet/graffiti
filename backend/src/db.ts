@@ -589,6 +589,80 @@ export function getTagSchema(db: Database.Database): {
   return { tags, groups: groupRows, vocabularies }
 }
 
+export interface TagDefinitionInput {
+  key: string
+  label: string
+  group: string
+  sortOrder?: number
+  coreField?: boolean
+  gridDefault?: boolean
+  readOnly?: boolean
+  placeholder: string | null
+  multi: { vorbis: boolean; id3: boolean; mp4: boolean }
+  standard: { vorbis: boolean; id3: boolean; mp4: boolean }
+  nativeKey: { vorbis: string; id3: string; mp4: string }
+  notes?: string
+}
+
+function nextTagSortOrder(db: Database.Database): number {
+  const row = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM tag_definitions').get() as { m: number }
+  return row.m + 1
+}
+
+export function upsertTagDefinition(db: Database.Database, tag: TagDefinitionInput): void {
+  seedTagSchema(db)
+  db.prepare(
+    `INSERT INTO tag_definitions (key, label, group_key, sort_order, core_field, grid_default, read_only, placeholder, multi_json, standard_json, native_json, notes)
+     VALUES (@key, @label, @group, @sortOrder, @coreField, @gridDefault, @readOnly, @placeholder, @multiJson, @standardJson, @nativeJson, @notes)
+     ON CONFLICT(key) DO UPDATE SET
+       label = excluded.label, group_key = excluded.group_key, sort_order = excluded.sort_order,
+       core_field = excluded.core_field, grid_default = excluded.grid_default, read_only = excluded.read_only,
+       placeholder = excluded.placeholder, multi_json = excluded.multi_json, standard_json = excluded.standard_json,
+       native_json = excluded.native_json, notes = excluded.notes`
+  ).run({
+    key: tag.key,
+    label: tag.label,
+    group: tag.group,
+    sortOrder: tag.sortOrder ?? nextTagSortOrder(db),
+    coreField: tag.coreField ? 1 : 0,
+    gridDefault: tag.gridDefault ? 1 : 0,
+    readOnly: tag.readOnly ? 1 : 0,
+    placeholder: tag.placeholder ?? null,
+    multiJson: JSON.stringify(tag.multi),
+    standardJson: JSON.stringify(tag.standard),
+    nativeJson: JSON.stringify(tag.nativeKey),
+    notes: tag.notes ?? null,
+  })
+}
+
+export function deleteTagDefinition(db: Database.Database, key: string): void {
+  db.prepare('DELETE FROM tag_definitions WHERE key = ?').run(key)
+}
+
+export function upsertTagGroup(db: Database.Database, group: { key: string; label: string; sortOrder?: number }): void {
+  seedTagSchema(db)
+  const row = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM tag_groups').get() as { m: number }
+  db.prepare(
+    'INSERT INTO tag_groups (key, label, sort_order) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET label = excluded.label, sort_order = excluded.sort_order'
+  ).run(group.key, group.label, group.sortOrder ?? row.m + 1)
+}
+
+export function deleteTagGroup(db: Database.Database, key: string): void {
+  db.prepare('DELETE FROM tag_groups WHERE key = ?').run(key)
+}
+
+export function upsertTagVocabularyValue(db: Database.Database, vocabKey: string, value: string): void {
+  seedTagSchema(db)
+  const row = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM tag_vocabularies WHERE vocab_key = ?').get(vocabKey) as { m: number }
+  db.prepare(
+    'INSERT INTO tag_vocabularies (vocab_key, value, sort_order) VALUES (?, ?, ?) ON CONFLICT(vocab_key, value) DO UPDATE SET sort_order = excluded.sort_order'
+  ).run(vocabKey, value, row.m + 1)
+}
+
+export function deleteTagVocabularyValue(db: Database.Database, vocabKey: string, value: string): void {
+  db.prepare('DELETE FROM tag_vocabularies WHERE vocab_key = ? AND value = ?').run(vocabKey, value)
+}
+
 export function getReadOnlyTagKeys(db: Database.Database): Set<string> {
   seedTagSchema(db)
   const rows = db.prepare('SELECT key FROM tag_definitions WHERE read_only = 1').all() as Array<{ key: string }>
