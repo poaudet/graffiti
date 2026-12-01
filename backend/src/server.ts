@@ -1315,10 +1315,18 @@ async function start() {
   app.get<{ Querystring: { limit?: string; offset?: string } }>('/api/library/tracks', async (req) => {
     const config = await readConfig()
     const db = getDb()
-    const limit = Math.min(Math.max(Number(req.query.limit ?? '25'), 0), 1000)
+    // Pagination is opt-in: when `limit` is omitted, return all tracks (backward compatible
+    // for dashboard / batch refetch / unhealthy panel). The grid always passes `limit`.
+    const limit = req.query.limit ? Math.min(Math.max(Number(req.query.limit), 0), 1000) : null
     const offset = Math.max(Number(req.query.offset ?? '0'), 0)
-    const total = countTracks(db)
-    const rows = getTracksPage(db, limit, offset).map(trackToApiRow)
+    let rows, total: number
+    if (limit != null) {
+      total = countTracks(db)
+      rows = getTracksPage(db, limit, offset).map(trackToApiRow)
+    } else {
+      rows = getAllTracks(db).map(trackToApiRow)
+      total = rows.length
+    }
     return { libraryPath: config.libraryPath, tracks: rows, total, limit, offset }
   })
 
