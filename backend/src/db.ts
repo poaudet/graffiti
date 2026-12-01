@@ -154,6 +154,31 @@ export function getAllTracks(db: Database.Database): TrackRow[] {
   `).all() as TrackRow[]
 }
 
+/** Total number of tracks in the library. */
+export function countTracks(db: Database.Database): number {
+  const row = db.prepare(`SELECT COUNT(*) AS n FROM tracks`).get() as { n: number }
+  return row.n
+}
+
+/**
+ * Fetch a single page of tracks using the same ordering as getAllTracks.
+ * `limit` and `offset` are applied after the ORDER BY, so pagination is stable.
+ */
+export function getTracksPage(db: Database.Database, limit: number, offset: number): TrackRow[] {
+  const safeLimit = Math.max(0, Math.floor(limit))
+  const safeOffset = Math.max(0, Math.floor(offset))
+  if (safeLimit === 0) return []
+  return db.prepare(`
+    SELECT * FROM tracks
+    ORDER BY
+      LOWER(COALESCE(albumartist, artist, '')),
+      LOWER(COALESCE(album, '')),
+      -- parse leading integer from tracknumber (handles "03" and "3/11")
+      CAST(tracknumber AS INTEGER)
+    LIMIT ? OFFSET ?
+  `).all(safeLimit, safeOffset) as TrackRow[]
+}
+
 export function removeOrphanedTracks(db: Database.Database, knownPaths: string[]): number {
   if (knownPaths.length === 0) {
     const result = db.prepare('DELETE FROM tracks').run()

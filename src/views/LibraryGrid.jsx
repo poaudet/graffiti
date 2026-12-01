@@ -84,6 +84,10 @@ const initEmptyOnly = () => {
 const initSortKey = () => localStorage.getItem('gt:grid:sortKey') ?? 'albumartist'
 const initSortDir = () => localStorage.getItem('gt:grid:sortDir') ?? 'asc'
 
+const initPageSize = () => {
+  try { const v = Number(localStorage.getItem('gt:grid:pageSize')); return [25,50,100,1000].includes(v) ? v : 25 } catch { return 25 }
+}
+
 const LibraryGrid = ({ onAddMusic }) => {
   const [tracks, setTracks] = React.useState([])
   const [libraryPath, setLibraryPath] = React.useState("")
@@ -91,6 +95,9 @@ const LibraryGrid = ({ onAddMusic }) => {
   const [visible, setVisible] = React.useState(initVisible)
   const [sortKey, setSortKey] = React.useState(initSortKey)
   const [sortDir, setSortDir] = React.useState(initSortDir)
+  const [pageSize, setPageSize] = React.useState(initPageSize)
+  const [page, setPage] = React.useState(0)
+  const [total, setTotal] = React.useState(0)
   const [filters, setFilters] = React.useState(initFilters)
   const [emptyOnly, setEmptyOnly] = React.useState(initEmptyOnly)
   const [filterFocus, setFilterFocus] = React.useState(null)
@@ -115,6 +122,7 @@ const LibraryGrid = ({ onAddMusic }) => {
   React.useEffect(() => { localStorage.setItem('gt:grid:emptyOnly', JSON.stringify([...emptyOnly])) }, [emptyOnly])
   React.useEffect(() => { localStorage.setItem('gt:grid:sortKey',   sortKey) }, [sortKey])
   React.useEffect(() => { localStorage.setItem('gt:grid:sortDir',   sortDir) }, [sortDir])
+  React.useEffect(() => { localStorage.setItem('gt:grid:pageSize',  String(pageSize)) }, [pageSize])
 
   const location = useLocation()
   React.useEffect(() => {
@@ -134,7 +142,8 @@ const LibraryGrid = ({ onAddMusic }) => {
 
   const fetchTracks = () => {
     setLoading(true)
-    fetch('/api/library/tracks')
+    const offset = page * pageSize
+    fetch(`/api/library/tracks?limit=${pageSize}&offset=${offset}`)
       .then(async r => {
         const text = await r.text()
         if (!text) throw new Error('No response from server')
@@ -143,12 +152,15 @@ const LibraryGrid = ({ onAddMusic }) => {
       .then(data => {
         setTracks(data.tracks ?? [])
         setLibraryPath(data.libraryPath ?? "")
+        setTotal(Number(data.total ?? 0))
       })
       .catch(console.error)
       .finally(() => setLoading(false))
   }
 
-  React.useEffect(() => { fetchTracks() }, [])
+  React.useEffect(() => { setPage(0); fetchTracks() }, [pageSize])
+
+  React.useEffect(() => { fetchTracks() }, [page, sortKey, sortDir])
 
   React.useEffect(() => {
     const handler = () => fetchTracks()
@@ -298,9 +310,22 @@ const LibraryGrid = ({ onAddMusic }) => {
       <div style={{ height: 44, padding: "0 18px", display: "flex", alignItems: "center", gap: 10, background: "var(--bg-1)", borderBottom: "1.5px solid var(--line)", flex: "0 0 auto" }}>
         <span style={{ fontFamily: "var(--f-display)", fontSize: 13, letterSpacing: "0.04em" }}>{unhealthyOnly ? "UNHEALTHY ALBUMS" : "GRID"}</span>
         <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
-          {loading ? "Loading…" : `${rows.length} of ${tracks.length} tracks`}
+          {loading ? "Loading…" : `${tracks.length} of ${total} tracks`}
           {selectedCount > 0 && <span style={{ color: "var(--cyan)", marginLeft: 8 }}>· {selectedCount} selected</span>}
         </span>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap" }}>
+          Page size
+          <select value={pageSize} onChange={e => setPageSize(Number(e.target.value))} style={{ fontSize: 12, padding: "2px 6px", background: "var(--bg-0)", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: 4 }}>
+            {[25, 50, 100, 1000].map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          Page {page + 1} of {Math.max(1, Math.ceil(total / pageSize))}
+        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <button className="btn sm" disabled={page === 0 || loading} onClick={() => setPage(p => Math.max(0, p - 1))}>← Prev</button>
+          <button className="btn sm" disabled={(page + 1) * pageSize >= total || loading} onClick={() => setPage(p => p + 1)}>Next →</button>
+        </div>
         <span style={{ flex: 1 }} />
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap" }}>
           <input type="checkbox" checked={unhealthyOnly} onChange={e => setUnhealthyOnly(e.target.checked)} style={{ accentColor: "var(--green)" }} />

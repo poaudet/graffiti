@@ -15,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 import { readConfig, writeConfig, Config } from './config.js'
 import { initDrivers, driverFor } from './drivers/index.js'
 import { CliTagDriver } from './drivers/CliTagDriver.js'
-import { getDb, getAllTracks, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath } from './db.js'
+import { getDb, getAllTracks, countTracks, getTracksPage, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath } from './db.js'
 import { scanLibrary, rebuildLibrary, rescanFile } from './scanner.js'
 import { generateFingerprint, generateFingerprintsBatch } from './fingerprint.js'
 import { downloadUrlToInbox, saveUploadedFile, saveUploadedZip, type IngestEvent } from './inbox-ingest.js'
@@ -1312,11 +1312,14 @@ async function start() {
     }
   })
 
-  app.get('/api/library/tracks', async () => {
+  app.get<{ Querystring: { limit?: string; offset?: string } }>('/api/library/tracks', async (req) => {
     const config = await readConfig()
     const db = getDb()
-    const rows = getAllTracks(db)
-    return { libraryPath: config.libraryPath, tracks: rows.map(trackToApiRow) }
+    const limit = Math.min(Math.max(Number(req.query.limit ?? '25'), 0), 1000)
+    const offset = Math.max(Number(req.query.offset ?? '0'), 0)
+    const total = countTracks(db)
+    const rows = getTracksPage(db, limit, offset).map(trackToApiRow)
+    return { libraryPath: config.libraryPath, tracks: rows, total, limit, offset }
   })
 
   app.get('/api/library/tree', async () => {
