@@ -1,7 +1,7 @@
 import React from 'react'
 import { TopNav, StatusBar } from '../components/shell.jsx'
 import { FileBrowser } from '../components/FileBrowser.jsx'
-import { PATH_PLACEHOLDER_TAGS, TAG_GROUPS, TAGS_BY_GROUP, useTagSchemaVersion } from '../data/tags.js'
+import { PATH_PLACEHOLDER_TAGS, TAG_GROUPS, TAGS_BY_GROUP, useTagSchemaVersion, refreshTagSchema } from '../data/tags.js'
 import { useIsMobile } from '../hooks/useBreakpoint.js'
 
 const SettingRow = ({ label, hint, children, style }) => {
@@ -141,7 +141,7 @@ const TagManagerPanel = () => {
         <button className="btn sm" onClick={() => setOpen(false)}>Close</button>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         <div>
           <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Add / update tag</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
