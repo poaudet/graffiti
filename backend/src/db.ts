@@ -106,6 +106,10 @@ function migrate(db: Database.Database): void {
   try { db.exec(`ALTER TABLE tracks ADD COLUMN file_birthtime INTEGER`) } catch { /* already exists */ }
   try { db.exec(`ALTER TABLE tracks ADD COLUMN health_score INTEGER`) } catch { /* already exists */ }
   try { db.exec(`ALTER TABLE tracks ADD COLUMN has_cover_art INTEGER`) } catch { /* already exists */ }
+  // Indexes supporting grid filter/sort and health rollups.
+  try { db.exec(`CREATE INDEX IF NOT EXISTS idx_tracks_health ON tracks (health_score)`) } catch { /* ignore */ }
+  try { db.exec(`CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks (genre COLLATE NOCASE)`) } catch { /* ignore */ }
+  try { db.exec(`CREATE INDEX IF NOT EXISTS idx_tracks_date ON tracks (date)`) } catch { /* ignore */ }
 }
 
 export interface TrackRow {
