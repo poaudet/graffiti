@@ -145,7 +145,12 @@ const LibraryGrid = ({ onAddMusic }) => {
   const fetchTracks = () => {
     setLoading(true)
     const offset = page * pageSize
-    fetch(`/api/library/tracks?limit=${pageSize}&offset=${offset}`)
+    const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) })
+    if (sortKey) { params.set('sortKey', sortKey); params.set('sortDir', sortDir) }
+    const activeFilters = Object.fromEntries(Object.entries(filters).filter(([, v]) => v))
+    if (Object.keys(activeFilters).length) params.set('filters', JSON.stringify(activeFilters))
+    if (emptyOnly.size) params.set('empty', [...emptyOnly].join(','))
+    fetch(`/api/library/tracks?${params.toString()}`)
       .then(async r => {
         const text = await r.text()
         if (!text) throw new Error('No response from server')
@@ -160,9 +165,9 @@ const LibraryGrid = ({ onAddMusic }) => {
       .finally(() => setLoading(false))
   }
 
-  React.useEffect(() => { setPage(0); fetchTracks() }, [pageSize])
+  React.useEffect(() => { setPage(0) }, [pageSize, filters, emptyOnly])
 
-  React.useEffect(() => { fetchTracks() }, [page, sortKey, sortDir])
+  React.useEffect(() => { fetchTracks() }, [page, pageSize, sortKey, sortDir, filters, emptyOnly])
 
   React.useEffect(() => {
     const handler = () => fetchTracks()
@@ -174,17 +179,8 @@ const LibraryGrid = ({ onAddMusic }) => {
   const availableColumns = ALL_COLUMNS.filter(c => (tagSettings[c.key] ?? 'optional') !== 'ignored')
   const cols = visible.map(k => availableColumns.find(c => c.key === k)).filter(Boolean)
 
-  let rows = tracks.filter(r =>
-    Object.entries(filters).every(([k, v]) => {
-      if (!v) return true
-      return String(r[k] ?? "").toLowerCase().includes(v.toLowerCase())
-    }) &&
-    [...emptyOnly].every(k => !r[k])
-  )
-  rows = [...rows].sort((a, b) => {
-    const av = a[sortKey] ?? ""; const bv = b[sortKey] ?? ""
-    return sortDir === "asc" ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av))
-  })
+  // Filtering, sorting, and pagination are applied server-side; rows are the page.
+  const rows = tracks
 
   const rowIds = rows.map(r => r.id)
   const allSelected = rowIds.length > 0 && rowIds.every(id => selected.has(id))

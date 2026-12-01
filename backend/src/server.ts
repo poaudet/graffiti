@@ -17,6 +17,7 @@ import { initDrivers, driverFor } from './drivers/index.js'
 import { CliTagDriver } from './drivers/CliTagDriver.js'
 import { getDb, getAllTracks, countTracks, getTracksPage, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath, getTagSchema, getReadOnlyTagKeys } from './db.js'
 import { scanLibrary, rebuildLibrary, rescanFile } from './scanner.js'
+import { applyTrackQuery } from './trackQuery.js'
 import { generateFingerprint, generateFingerprintsBatch } from './fingerprint.js'
 import { downloadUrlToInbox, saveUploadedFile, saveUploadedZip, type IngestEvent } from './inbox-ingest.js'
 import { processFiles, hasEmbeddedArt, type ProcessEvent } from './pipeline/process.js'
@@ -1321,21 +1322,32 @@ async function start() {
     }
   })
 
-  app.get<{ Querystring: { limit?: string; offset?: string } }>('/api/library/tracks', async (req) => {
+  app.get<{ Querystring: {
+    limit?: string; offset?: string
+    sortKey?: string; sortDir?: string
+    filters?: string; empty?: string
+  } }>('/api/library/tracks', async (req) => {
     const config = await readConfig()
     const db = getDb()
-    // Pagination is opt-in: when `limit` is omitted, return all tracks (backward compatible
-    // for dashboard / batch refetch / unhealthy panel). The grid always passes `limit`.
+    // Pagination is opt-in: when `limit` is omitted, return all (filtered) tracks
+    // (backward compatible for dashboard / batch refetch / unhealthy panel).
     const limit = req.query.limit ? Math.min(Math.max(Number(req.query.limit), 0), 1000) : null
     const offset = Math.max(Number(req.query.offset ?? '0'), 0)
-    let rows, total: number
-    if (limit != null) {
-      total = countTracks(db)
-      rows = getTracksPage(db, limit, offset).map(trackToApiRow)
-    } else {
-      rows = getAllTracks(db).map(trackToApiRow)
-      total = rows.length
+    let filters: Record<string, string> = {}
+    if (req.query.filters) {
+      try { filters = JSON.parse(req.query.filters) as Record<string, string> } catch { filters = {} }
     }
+    const emptyOnly = req.query.empty
+      ? req.query.empty.split(',').map(s => s.trim()).filter(Boolean)
+      : []
+    const sortKey = req.query.sortKey || undefined
+    const sortDir = req.query.sortDir === 'desc' ? 'desc' : 'asc'
+    // Filter/sort across the full library so totals and page counts match the
+    // filtered result set rather than a single page.
+    const all = getAllTracks(db).map(trackToApiRow)
+    const { rows, total } = applyTrackQuery(all, { filters, emptyOnly, sortKey, sortDir, limit, offset })
+    void countTracks
+    void getTracksPage
     return { libraryPath: config.libraryPath, tracks: rows, total, limit, offset }
   })
 
