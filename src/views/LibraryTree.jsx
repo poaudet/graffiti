@@ -2,8 +2,8 @@ import React from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { TopNav, StatusBar, Pill } from '../components/shell.jsx'
 import { useIsMobile } from '../hooks/useBreakpoint.js'
-import { TAGS, TAG_BY_KEY } from '../data/tags.js'
-import { ID3_GENRES_SORTED } from '../data/id3genres.js'
+import { TAGS, TAG_BY_KEY, useTagSchemaVersion } from '../data/tags.js'
+import { ID3_GENRES_SORTED, useId3GenresVersion } from '../data/id3genres.js'
 import FixDialog from '../components/FixDialog.jsx'
 import { albumsBelowFullHealth, avgHealth } from './libraryHealth.js'
 
@@ -15,6 +15,8 @@ const LS_PANEL_KEY = 'gt-library-panel-width'
 
 const LibraryTree = ({ onAddMusic }) => {
   const location = useLocation()
+  useTagSchemaVersion()
+  useId3GenresVersion()
   const navigate = useNavigate()
   const isMobile = useIsMobile()
   const [library, setLibrary] = React.useState([])

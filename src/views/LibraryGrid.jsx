@@ -1,8 +1,8 @@
 import React from 'react'
 import { useLocation } from 'react-router-dom'
 import { TopNav, StatusBar, Pill } from '../components/shell.jsx'
-import { TAGS, CORE_FIELD_TAGS } from '../data/tags.js'
-import { ID3_GENRES_SORTED } from '../data/id3genres.js'
+import { TAGS, CORE_FIELD_TAGS, useTagSchemaVersion } from '../data/tags.js'
+import { ID3_GENRES_SORTED, useId3GenresVersion } from '../data/id3genres.js'
 import FixDialog from '../components/FixDialog.jsx'
 import UnhealthyAlbumsPanel from '../components/UnhealthyAlbumsPanel.jsx'
 import BatchRefetchDialog from '../components/BatchRefetchDialog.jsx'
@@ -124,6 +124,8 @@ const LibraryGrid = ({ onAddMusic }) => {
   React.useEffect(() => { localStorage.setItem('gt:grid:sortDir',   sortDir) }, [sortDir])
   React.useEffect(() => { localStorage.setItem('gt:grid:pageSize',  String(pageSize)) }, [pageSize])
 
+  useTagSchemaVersion()
+  useId3GenresVersion()
   const location = useLocation()
   React.useEffect(() => {
     const params = new URLSearchParams(location.search)

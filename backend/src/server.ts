@@ -15,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 import { readConfig, writeConfig, Config } from './config.js'
 import { initDrivers, driverFor } from './drivers/index.js'
 import { CliTagDriver } from './drivers/CliTagDriver.js'
-import { getDb, getAllTracks, countTracks, getTracksPage, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath } from './db.js'
+import { getDb, getAllTracks, countTracks, getTracksPage, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath, getTagSchema, getReadOnlyTagKeys } from './db.js'
 import { scanLibrary, rebuildLibrary, rescanFile } from './scanner.js'
 import { generateFingerprint, generateFingerprintsBatch } from './fingerprint.js'
 import { downloadUrlToInbox, saveUploadedFile, saveUploadedZip, type IngestEvent } from './inbox-ingest.js'
@@ -314,6 +314,10 @@ async function start() {
 
   // --- Tags ---
 
+  app.get('/api/tags/schema', async () => {
+    return getTagSchema(getDb())
+  })
+
   app.get<{ Querystring: { path: string } }>('/api/tags', async (req, reply) => {
     const { path: filePath } = req.query
     if (!filePath) return reply.code(400).send({ error: 'path required' })
@@ -330,6 +334,11 @@ async function start() {
     async (req, reply) => {
       const { path: filePath } = req.query
       if (!filePath) return reply.code(400).send({ error: 'path required' })
+      const readOnlyKeys = getReadOnlyTagKeys(getDb())
+      const blocked = Object.keys(req.body ?? {}).filter(k => readOnlyKeys.has(k))
+      if (blocked.length > 0) {
+        return reply.code(400).send({ error: 'read-only tag(s) cannot be modified: ' + blocked.join(', ') })
+      }
       const driver = driverFor(filePath)
       await driver.writeTags(filePath, req.body)
       await rescanFile(filePath, driver)

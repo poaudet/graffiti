@@ -97,6 +97,31 @@ const SCHEMA_SQL = `
     submitted_at    INTEGER NOT NULL,
     last_checked_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS tag_definitions (
+    key           TEXT PRIMARY KEY,
+    label         TEXT NOT NULL,
+    group_key     TEXT NOT NULL,
+    sort_order    INTEGER NOT NULL,
+    core_field    INTEGER NOT NULL DEFAULT 0,
+    grid_default  INTEGER NOT NULL DEFAULT 0,
+    read_only     INTEGER NOT NULL DEFAULT 0,
+    placeholder   TEXT,
+    multi_json    TEXT NOT NULL,
+    standard_json TEXT NOT NULL,
+    native_json   TEXT NOT NULL,
+    notes         TEXT
+  );
+  CREATE TABLE IF NOT EXISTS tag_groups (
+    key        TEXT PRIMARY KEY,
+    label      TEXT NOT NULL,
+    sort_order INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS tag_vocabularies (
+    vocab_key  TEXT NOT NULL,
+    value      TEXT NOT NULL,
+    sort_order INTEGER NOT NULL,
+    PRIMARY KEY (vocab_key, value)
+  );
 
   CREATE VIEW v_albums_below_full_health AS
   SELECT

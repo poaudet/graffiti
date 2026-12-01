@@ -1,7 +1,7 @@
 import React from 'react'
 import { TopNav, StatusBar } from '../components/shell.jsx'
 import { FileBrowser } from '../components/FileBrowser.jsx'
-import { PATH_PLACEHOLDER_TAGS, TAG_GROUPS, TAGS_BY_GROUP } from '../data/tags.js'
+import { PATH_PLACEHOLDER_TAGS, TAG_GROUPS, TAGS_BY_GROUP, useTagSchemaVersion } from '../data/tags.js'
 import { useIsMobile } from '../hooks/useBreakpoint.js'
 
 const SettingRow = ({ label, hint, children, style }) => {
@@ -107,6 +107,7 @@ const EXAMPLE_VALUES = {
 }
 
 const SettingsView = ({ onAddMusic }) => {
+  useTagSchemaVersion()
   const isMobile = useIsMobile()
   const [config, setConfig] = React.useState(null)
   const [saveState, setSaveState] = React.useState("idle") // idle | saving | saved | error

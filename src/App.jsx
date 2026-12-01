@@ -7,6 +7,8 @@ import LibraryGrid from './views/LibraryGrid.jsx'
 import ArtView from './views/ArtView.jsx'
 import SettingsView from './views/SettingsView.jsx'
 import AddMusicDialog from './components/AddMusicDialog.jsx'
+import { hydrateTagSchema } from './data/tags.js'
+import { hydrateId3Genres } from './data/id3genres.js'
 
 const TWEAK_DEFAULTS = {
   graffitiIntensity: 'medium',
@@ -28,6 +30,20 @@ export default function App() {
   }, [tweaks])
 
   const openAddMusic = () => setAddMusicOpen(true)
+
+  React.useEffect(() => {
+    if (typeof fetch !== 'function') return
+    fetch('/api/tags/schema')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (!data) return
+        hydrateTagSchema(data)
+        if (Array.isArray(data.vocabularies?.id3_genre)) {
+          hydrateId3Genres(data.vocabularies.id3_genre)
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   return (
     <>

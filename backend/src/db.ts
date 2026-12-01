@@ -57,6 +57,31 @@ function migrate(db: Database.Database): void {
       submitted_at    INTEGER NOT NULL,
       last_checked_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS tag_definitions (
+      key           TEXT PRIMARY KEY,
+      label         TEXT NOT NULL,
+      group_key     TEXT NOT NULL,
+      sort_order    INTEGER NOT NULL,
+      core_field    INTEGER NOT NULL DEFAULT 0,
+      grid_default  INTEGER NOT NULL DEFAULT 0,
+      read_only     INTEGER NOT NULL DEFAULT 0,
+      placeholder   TEXT,
+      multi_json    TEXT NOT NULL,
+      standard_json TEXT NOT NULL,
+      native_json   TEXT NOT NULL,
+      notes         TEXT
+    );
+    CREATE TABLE IF NOT EXISTS tag_groups (
+      key        TEXT PRIMARY KEY,
+      label      TEXT NOT NULL,
+      sort_order INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tag_vocabularies (
+      vocab_key  TEXT NOT NULL,
+      value      TEXT NOT NULL,
+      sort_order INTEGER NOT NULL,
+      PRIMARY KEY (vocab_key, value)
+    );
 
     DROP VIEW IF EXISTS v_albums_below_full_health;
     CREATE VIEW v_albums_below_full_health AS
@@ -364,6 +389,210 @@ export interface UnhealthyAlbum {
   missing_genre: number
   missing_tracknumber: number
   missing_discnumber: number
+}
+
+export interface TagDefinitionRecord {
+  key: string
+  label: string
+  group: string
+  sortOrder: number
+  coreField?: boolean
+  gridDefault?: boolean
+  readOnly?: boolean
+  placeholder: string | null
+  multi: { vorbis: boolean; id3: boolean; mp4: boolean }
+  standard: { vorbis: boolean; id3: boolean; mp4: boolean }
+  nativeKey: { vorbis: string; id3: string; mp4: string }
+  notes?: string
+}
+
+export interface TagGroupRecord {
+  key: string
+  label: string
+  sortOrder: number
+}
+
+const DEFAULT_TAG_GROUPS: TagGroupRecord[] = [
+  { key: 'core', label: 'Core', sortOrder: 1 },
+  { key: 'people', label: 'People', sortOrder: 2 },
+  { key: 'content', label: 'Content', sortOrder: 3 },
+  { key: 'release', label: 'Release', sortOrder: 4 },
+  { key: 'replaygain', label: 'ReplayGain', sortOrder: 5 },
+  { key: 'musicbrainz', label: 'MusicBrainz', sortOrder: 6 },
+  { key: 'acoustid', label: 'AcoustID', sortOrder: 7 },
+  { key: 'technical', label: 'Technical', sortOrder: 8 },
+]
+
+const DEFAULT_TAG_DEFS: Omit<TagDefinitionRecord, 'sortOrder'>[] = [
+  { key: 'title', label: 'Title', group: 'core', coreField: true, gridDefault: true, placeholder: '%title%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: true, id3: true, mp4: true }, nativeKey: { vorbis: 'TITLE', id3: 'TIT2', mp4: '©nam' } },
+  { key: 'artist', label: 'Artist', group: 'core', coreField: true, gridDefault: true, placeholder: '%artist%', multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: true, id3: true, mp4: true }, nativeKey: { vorbis: 'ARTIST', id3: 'TPE1', mp4: '©ART' } },
+  { key: 'albumartist', label: 'Album Artist', group: 'core', coreField: true, gridDefault: true, placeholder: '%albumartist%', multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'ALBUMARTIST', id3: 'TPE2', mp4: 'aART' }, notes: 'Also written as ALBUM_ARTIST in some Vorbis tools.' },
+  { key: 'album', label: 'Album', group: 'core', coreField: true, gridDefault: true, placeholder: '%album%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: true, id3: true, mp4: true }, nativeKey: { vorbis: 'ALBUM', id3: 'TALB', mp4: '©alb' } },
+  { key: 'tracknumber', label: 'Track #', group: 'core', coreField: true, gridDefault: true, placeholder: '%tracknumber%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: true, id3: true, mp4: true }, nativeKey: { vorbis: 'TRACKNUMBER', id3: 'TRCK', mp4: 'trkn' }, notes: "May be stored as 'n' or 'n/total'. In MP4, trkn is a binary atom holding both values." },
+  { key: 'tracktotal', label: 'Total Tracks', group: 'core', gridDefault: false, placeholder: '%totaltracks%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'TRACKTOTAL', id3: 'TRCK', mp4: 'trkn' }, notes: "In ID3 and MP4 this shares the same frame/atom as tracknumber. In Vorbis, stored separately or as 'n/total' in TRACKNUMBER." },
+  { key: 'discnumber', label: 'Disc #', group: 'core', coreField: true, gridDefault: true, placeholder: '%discnumber%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'DISCNUMBER', id3: 'TPOS', mp4: 'disk' } },
+  { key: 'disctotal', label: 'Total Discs', group: 'core', gridDefault: false, placeholder: '%disctotal%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'DISCTOTAL', id3: 'TPOS', mp4: 'disk' }, notes: 'Shares frame/atom with discnumber, same pattern as tracktotal.' },
+  { key: 'date', label: 'Date', group: 'core', coreField: true, gridDefault: true, placeholder: '%date%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: true, id3: true, mp4: true }, nativeKey: { vorbis: 'DATE', id3: 'TDRC', mp4: '©day' }, notes: 'ID3v2.3 used TYER (year only) + TDAT; ID3v2.4 uses TDRC which supports full ISO 8601 dates. Vorbis DATE is the canonical field.' },
+  { key: 'genre', label: 'Genre', group: 'core', coreField: true, gridDefault: true, placeholder: '%genre%', multi: { vorbis: true, id3: true, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'GENRE', id3: 'TCON', mp4: '©gen' }, notes: 'ID3 TCON also has a numeric genre-code system inherited from ID3v1. MP4 has both gnre (numeric) and ©gen (text); prefer ©gen.' },
+  { key: 'composer', label: 'Composer', group: 'people', placeholder: '%composer%', multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: true }, nativeKey: { vorbis: 'COMPOSER', id3: 'TCOM', mp4: '©wrt' } },
+  { key: 'performer', label: 'Performer', group: 'people', placeholder: '%performer%', multi: { vorbis: true, id3: true, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'PERFORMER', id3: 'TMCL', mp4: '----:com.apple.iTunes:PERFORMER' } },
+  { key: 'lyricist', label: 'Lyricist', group: 'people', placeholder: null, multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'LYRICIST', id3: 'TEXT', mp4: '----:com.apple.iTunes:LYRICIST' } },
+  { key: 'conductor', label: 'Conductor', group: 'people', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'CONDUCTOR', id3: 'TPE3', mp4: '----:com.apple.iTunes:CONDUCTOR' } },
+  { key: 'remixedby', label: 'Remixed By', group: 'people', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'REMIXER', id3: 'TPE4', mp4: '----:com.apple.iTunes:REMIXEDBY' } },
+  { key: 'producer', label: 'Producer', group: 'people', placeholder: null, multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'PRODUCER', id3: 'TIPL:producer', mp4: '----:com.apple.iTunes:PRODUCER' } },
+  { key: 'engineer', label: 'Engineer', group: 'people', placeholder: null, multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'ENGINEER', id3: 'TIPL:engineer', mp4: '----:com.apple.iTunes:ENGINEER' } },
+  { key: 'mixer', label: 'Mixer', group: 'people', placeholder: null, multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'MIXER', id3: 'TIPL:DJ-mix', mp4: '----:com.apple.iTunes:MIXER' } },
+  { key: 'comment', label: 'Comment', group: 'content', placeholder: '%comment%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: true }, nativeKey: { vorbis: 'COMMENT', id3: 'COMM', mp4: '©cmt' } },
+  { key: 'lyrics', label: 'Lyrics', group: 'content', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: true }, nativeKey: { vorbis: 'LYRICS', id3: 'USLT', mp4: '©lyr' } },
+  { key: 'grouping', label: 'Grouping', group: 'content', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: true }, nativeKey: { vorbis: 'GROUPING', id3: 'TIT1', mp4: '©grp' } },
+  { key: 'bpm', label: 'BPM', group: 'content', placeholder: '%bpm%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: true }, nativeKey: { vorbis: 'BPM', id3: 'TBPM', mp4: 'tmpo' } },
+  { key: 'key', label: 'Initial Key', group: 'content', placeholder: '%key%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'INITIALKEY', id3: 'TKEY', mp4: '----:com.apple.iTunes:INITIALKEY' }, notes: 'Musical key, e.g. Am, C#m, or Camelot code 8A.' },
+  { key: 'mood', label: 'Mood', group: 'content', placeholder: '%mood%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'MOOD', id3: 'TMOO', mp4: '----:com.apple.iTunes:MOOD' } },
+  { key: 'catalognumber', label: 'Catalog #', group: 'release', placeholder: '%catalognumber%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'CATALOGNUMBER', id3: 'TXXX:CATALOGNUMBER', mp4: '----:com.apple.iTunes:CATALOGNUMBER' } },
+  { key: 'barcode', label: 'Barcode', group: 'release', placeholder: '%barcode%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'BARCODE', id3: 'TXXX:BARCODE', mp4: '----:com.apple.iTunes:BARCODE' } },
+  { key: 'label', label: 'Label', group: 'release', placeholder: '%label%', multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'LABEL', id3: 'TPUB', mp4: '----:com.apple.iTunes:LABEL' } },
+  { key: 'media', label: 'Media', group: 'release', placeholder: '%media%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: true, mp4: false }, nativeKey: { vorbis: 'MEDIA', id3: 'TMED', mp4: '----:com.apple.iTunes:MEDIA' } },
+  { key: 'releasecountry', label: 'Release Country', group: 'release', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'RELEASECOUNTRY', id3: 'TXXX:MusicBrainz Album Release Country', mp4: '----:com.apple.iTunes:MusicBrainz Album Release Country' } },
+  { key: 'releasestatus', label: 'Release Status', group: 'release', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'RELEASESTATUS', id3: 'TXXX:MusicBrainz Album Status', mp4: '----:com.apple.iTunes:MusicBrainz Album Status' } },
+  { key: 'releasetype', label: 'Release Type', group: 'release', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'RELEASETYPE', id3: 'TXXX:MusicBrainz Album Type', mp4: '----:com.apple.iTunes:MusicBrainz Album Type' } },
+  { key: 'isrc', label: 'ISRC', group: 'release', placeholder: '%isrc%', multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'ISRC', id3: 'TSRC', mp4: '----:com.apple.iTunes:ISRC' } },
+  { key: 'copyright', label: 'Copyright', group: 'release', placeholder: '%copyright%', multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'COPYRIGHT', id3: 'TCOP', mp4: 'cprt' } },
+  { key: 'compilation', label: 'Compilation', group: 'release', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'COMPILATION', id3: 'TCMP', mp4: 'cpil' }, notes: 'Boolean 0/1. ID3 TCMP is an iTunes extension; some tools use TXXX:COMPILATION instead.' },
+  { key: 'rg_track_gain', label: 'RG Track Gain', group: 'replaygain', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'REPLAYGAIN_TRACK_GAIN', id3: 'TXXX:REPLAYGAIN_TRACK_GAIN', mp4: '----:com.apple.iTunes:REPLAYGAIN_TRACK_GAIN' }, notes: "Value in dB, e.g. '-7.23 dB'." },
+  { key: 'rg_track_peak', label: 'RG Track Peak', group: 'replaygain', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'REPLAYGAIN_TRACK_PEAK', id3: 'TXXX:REPLAYGAIN_TRACK_PEAK', mp4: '----:com.apple.iTunes:REPLAYGAIN_TRACK_PEAK' } },
+  { key: 'rg_album_gain', label: 'RG Album Gain', group: 'replaygain', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'REPLAYGAIN_ALBUM_GAIN', id3: 'TXXX:REPLAYGAIN_ALBUM_GAIN', mp4: '----:com.apple.iTunes:REPLAYGAIN_ALBUM_GAIN' } },
+  { key: 'rg_album_peak', label: 'RG Album Peak', group: 'replaygain', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'REPLAYGAIN_ALBUM_PEAK', id3: 'TXXX:REPLAYGAIN_ALBUM_PEAK', mp4: '----:com.apple.iTunes:REPLAYGAIN_ALBUM_PEAK' } },
+  { key: 'musicbrainz_recordingid', label: 'MB Recording ID', group: 'musicbrainz', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'MUSICBRAINZ_RECORDINGID', id3: 'TXXX:MUSICBRAINZ_RECORDINGID', mp4: '----:com.apple.iTunes:MUSICBRAINZ_RECORDINGID' } },
+  { key: 'musicbrainz_releaseid', label: 'MB Release ID', group: 'musicbrainz', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'MUSICBRAINZ_RELEASEID', id3: 'TXXX:MUSICBRAINZ_RELEASEID', mp4: '----:com.apple.iTunes:MUSICBRAINZ_RELEASEID' } },
+  { key: 'musicbrainz_artistid', label: 'MB Artist ID', group: 'musicbrainz', placeholder: null, multi: { vorbis: true, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'MUSICBRAINZ_ARTISTID', id3: 'TXXX:MUSICBRAINZ_ARTISTID', mp4: '----:com.apple.iTunes:MUSICBRAINZ_ARTISTID' } },
+  { key: 'musicbrainz_releasegroupid', label: 'MB Release Group ID', group: 'musicbrainz', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'MUSICBRAINZ_RELEASEGROUPID', id3: 'TXXX:MUSICBRAINZ_RELEASEGROUPID', mp4: '----:com.apple.iTunes:MUSICBRAINZ_RELEASEGROUPID' } },
+  { key: 'musicbrainz_trackid', label: 'MB Track ID', group: 'musicbrainz', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'MUSICBRAINZ_TRACKID', id3: 'TXXX:MUSICBRAINZ_TRACKID', mp4: '----:com.apple.iTunes:MUSICBRAINZ_TRACKID' }, notes: 'The release-specific track ID, distinct from the recording ID.' },
+  { key: 'acoustid_id', label: 'AcoustID', group: 'acoustid', placeholder: null, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'ACOUSTID_ID', id3: 'TXXX:Acoustid Id', mp4: '----:com.apple.iTunes:ACOUSTID_ID' } },
+  { key: 'acoustid_fingerprint', label: 'AcoustID Fingerprint', group: 'acoustid', placeholder: null, readOnly: true, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'ACOUSTID_FINGERPRINT', id3: 'TXXX:Acoustid Fingerprint', mp4: '----:com.apple.iTunes:ACOUSTID_FINGERPRINT' }, notes: 'Computed by fpcalc; very long string. Usually not displayed directly.' },
+  { key: 'encoder', label: 'Encoder', group: 'technical', placeholder: null, readOnly: true, multi: { vorbis: false, id3: false, mp4: false }, standard: { vorbis: false, id3: false, mp4: false }, nativeKey: { vorbis: 'ENCODED_BY', id3: 'TSSE', mp4: '©too' } },
+]
+
+const DEFAULT_ID3_GENRES = [
+  'Blues', 'Classic Rock', 'Country', 'Dance', 'Disco', 'Funk', 'Grunge',
+  'Hip-Hop', 'Jazz', 'Metal', 'New Age', 'Oldies', 'Other', 'Pop',
+  'R&B', 'Rap', 'Reggae', 'Rock', 'Techno', 'Industrial', 'Alternative',
+  'Ska', 'Death Metal', 'Pranks', 'Soundtrack', 'Euro-Techno', 'Ambient',
+  'Trip-Hop', 'Vocal', 'Jazz+Funk', 'Fusion', 'Trance', 'Classical',
+  'Instrumental', 'Acid', 'House', 'Game', 'Sound Clip', 'Gospel', 'Noise',
+  'AlternRock', 'Bass', 'Soul', 'Punk', 'Space', 'Meditative',
+  'Instrumental Pop', 'Instrumental Rock', 'Ethnic', 'Gothic', 'Darkwave',
+  'Techno-Industrial', 'Electronic', 'Pop-Folk', 'Eurodance', 'Dream',
+  'Southern Rock', 'Comedy', 'Cult', 'Gangsta', 'Top 40', 'Christian Rap',
+  'Pop/Funk', 'Jungle', 'Native American', 'Cabaret', 'New Wave',
+  'Psychadelic', 'Rave', 'Showtunes', 'Trailer', 'Lo-Fi', 'Tribal',
+  'Acid Punk', 'Acid Jazz', 'Polka', 'Retro', 'Musical', 'Rock & Roll',
+  'Hard Rock', 'Folk', 'Folk-Rock', 'National Folk', 'Swing', 'Fast Fusion',
+  'Bebob', 'Latin', 'Revival', 'Celtic', 'Bluegrass', 'Avantgarde',
+  'Gothic Rock', 'Progressive Rock', 'Psychedelic Rock', 'Symphonic Rock',
+  'Slow Rock', 'Big Band', 'Chorus', 'Easy Listening', 'Acoustic', 'Humour',
+  'Speech', 'Chanson', 'Opera', 'Chamber Music', 'Sonata', 'Symphony',
+  'Booty Bass', 'Primus', 'Porn Groove', 'Satire', 'Slow Jam', 'Club',
+  'Tango', 'Samba', 'Folklore', 'Ballad', 'Power Ballad', 'Rhythmic Soul',
+  'Freestyle', 'Duet', 'Punk Rock', 'Drum Solo', 'A capella', 'Euro-House',
+  'Dance Hall', 'Goa', 'Drum & Bass', 'Club-House', 'Hardcore', 'Terror',
+  'Indie', 'Britpop', 'Negerpunk', 'Polsk Punk', 'Beat',
+  'Christian Gangsta Rap', 'Heavy Metal', 'Black Metal', 'Crossover',
+  'Contemporary Christian', 'Christian Rock', 'Merengue', 'Salsa',
+  'Trash Metal', 'Anime', 'JPop', 'Synthpop',
+]
+
+export function seedTagSchema(db: Database.Database): void {
+  const insertGroup = db.prepare(
+    'INSERT OR IGNORE INTO tag_groups (key, label, sort_order) VALUES (?, ?, ?)'
+  )
+  for (const g of DEFAULT_TAG_GROUPS) {
+    insertGroup.run(g.key, g.label, g.sortOrder)
+  }
+  const insertTag = db.prepare(
+    'INSERT OR IGNORE INTO tag_definitions (key, label, group_key, sort_order, core_field, grid_default, read_only, placeholder, multi_json, standard_json, native_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  )
+  DEFAULT_TAG_DEFS.forEach((t, idx) => {
+    insertTag.run(
+      t.key,
+      t.label,
+      t.group,
+      idx + 1,
+      t.coreField ? 1 : 0,
+      t.gridDefault ? 1 : 0,
+      t.readOnly ? 1 : 0,
+      t.placeholder ?? null,
+      JSON.stringify(t.multi),
+      JSON.stringify(t.standard),
+      JSON.stringify(t.nativeKey),
+      t.notes ?? null
+    )
+  })
+  const existingVocab = (
+    db.prepare("SELECT COUNT(*) AS cnt FROM tag_vocabularies WHERE vocab_key = 'id3_genre'").get() as { cnt: number }
+  ).cnt
+  if (existingVocab === 0) {
+    const insertVocab = db.prepare("INSERT OR IGNORE INTO tag_vocabularies (vocab_key, value, sort_order) VALUES ('id3_genre', ?, ?)")
+    DEFAULT_ID3_GENRES.forEach((val, idx) => {
+      insertVocab.run(val, idx + 1)
+    })
+  }
+}
+
+export function getTagSchema(db: Database.Database): {
+  tags: TagDefinitionRecord[]
+  groups: TagGroupRecord[]
+  vocabularies: Record<string, string[]>
+} {
+  seedTagSchema(db)
+  const groupRows = db
+    .prepare('SELECT key, label, sort_order AS sortOrder FROM tag_groups ORDER BY sort_order ASC, key ASC')
+    .all() as TagGroupRecord[]
+  const tagRows = db
+    .prepare(
+      'SELECT key, label, group_key AS groupKey, sort_order AS sortOrder, core_field AS coreField, grid_default AS gridDefault, read_only AS readOnly, placeholder, multi_json AS multiJson, standard_json AS standardJson, native_json AS nativeJson, notes FROM tag_definitions ORDER BY sort_order ASC, key ASC'
+    )
+    .all() as Array<{
+    key: string
+    label: string
+    groupKey: string
+    sortOrder: number
+    coreField: number
+    gridDefault: number
+    readOnly: number
+    placeholder: string | null
+    multiJson: string
+    standardJson: string
+    nativeJson: string
+    notes: string | null
+  }>
+  const vocabRows = db
+    .prepare('SELECT vocab_key AS vocabKey, value FROM tag_vocabularies ORDER BY vocab_key ASC, sort_order ASC, value ASC')
+    .all() as Array<{ vocabKey: string; value: string }>
+  const tags: TagDefinitionRecord[] = tagRows.map(r => ({
+    key: r.key,
+    label: r.label,
+    group: r.groupKey,
+    sortOrder: r.sortOrder,
+    ...(r.coreField ? { coreField: true } : {}),
+    ...(r.gridDefault ? { gridDefault: true } : {}),
+    ...(r.readOnly ? { readOnly: true } : {}),
+    placeholder: r.placeholder,
+    multi: JSON.parse(r.multiJson),
+    standard: JSON.parse(r.standardJson),
+    nativeKey: JSON.parse(r.nativeJson),
+    ...(r.notes ? { notes: r.notes } : {}),
+  }))
+  const vocabularies: Record<string, string[]> = {}
+  for (const v of vocabRows) {
+    ;(vocabularies[v.vocabKey] ??= []).push(v.value)
+  }
+  return { tags, groups: groupRows, vocabularies }
+}
+
+export function getReadOnlyTagKeys(db: Database.Database): Set<string> {
+  seedTagSchema(db)
+  const rows = db.prepare('SELECT key FROM tag_definitions WHERE read_only = 1').all() as Array<{ key: string }>
+  return new Set(rows.map(r => r.key))
 }
 
 export function getUnhealthyAlbums(db: Database.Database): UnhealthyAlbum[] {
