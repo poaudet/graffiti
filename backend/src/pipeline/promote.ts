@@ -57,6 +57,10 @@ export async function promoteFiles(
     }
   }
 
+  if (promoted.length > 0 && errors.length > 0) {
+    console.warn(`promoteFiles: ${promoted.length} promoted, ${errors.length} failed`)
+  }
+
   // Remove empty inbox subdirectories left behind after promotion
   if (config.inboxPath && promoted.length > 0) {
     const dirsToTry = new Set<string>()
