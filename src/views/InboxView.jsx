@@ -2,6 +2,7 @@ import React from 'react'
 import { TopNav, StatusBar, Pill } from '../components/shell.jsx'
 import AddToInbox from '../components/AddToInbox.jsx'
 import BatchJobs, { startBatch } from '../components/BatchJobs.jsx'
+import { toast } from '../components/Toast.jsx'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -323,7 +324,7 @@ const ProcessPanel = ({ selected, autoStartTrigger, onPromoted }) => {
       })
       if (!res.ok) {
         const e = await res.json().catch(() => ({}))
-        alert(`ReplayGain failed: ${e.error ?? res.status}`)
+        toast(`ReplayGain failed: ${e.error ?? res.status}`, { tone: 'error' })
         return
       }
       for (const p of taggedPaths) patchFile(p, { phase: 'rg-done' })
@@ -345,7 +346,7 @@ const ProcessPanel = ({ selected, autoStartTrigger, onPromoted }) => {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok && data.promoted?.length === 0) {
-        alert(`Promote failed: ${data.error ?? res.status}`)
+        toast(`Promote failed: ${data.error ?? res.status}`, { tone: 'error' })
         return
       }
       // Mark promoted files as removed

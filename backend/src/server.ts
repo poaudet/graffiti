@@ -319,6 +319,48 @@ async function start() {
     return getTagSchema(getDb())
   })
 
+  // --- Runtime tag schema management ---
+
+  app.put<{ Body: { key: string; label: string; group: string; sortOrder?: number; coreField?: boolean; gridDefault?: boolean; readOnly?: boolean; placeholder?: string | null; multi: { vorbis: boolean; id3: boolean; mp4: boolean }; standard: { vorbis: boolean; id3: boolean; mp4: boolean }; nativeKey: { vorbis: string; id3: string; mp4: string }; notes?: string } }>('/api/tags/schema/definitions', async (req, reply) => {
+    const b = req.body
+    if (!b?.key || !b?.label || !b?.group) return reply.code(400).send({ error: 'key, label, group required' })
+    upsertTagDefinition(getDb(), { key: b.key, label: b.label, group: b.group, sortOrder: b.sortOrder, coreField: b.coreField, gridDefault: b.gridDefault, readOnly: b.readOnly, placeholder: b.placeholder ?? null, multi: b.multi, standard: b.standard, nativeKey: b.nativeKey, notes: b.notes })
+    reply.code(204).send()
+  })
+
+  app.delete<{ Body: { key: string } }>('/api/tags/schema/definitions', async (req, reply) => {
+    if (!req.body?.key) return reply.code(400).send({ error: 'key required' })
+    deleteTagDefinition(getDb(), req.body.key)
+    reply.code(204).send()
+  })
+
+  app.put<{ Body: { key: string; label: string; sortOrder?: number } }>('/api/tags/schema/groups', async (req, reply) => {
+    const b = req.body
+    if (!b?.key || !b?.label) return reply.code(400).send({ error: 'key, label required' })
+    upsertTagGroup(getDb(), { key: b.key, label: b.label, sortOrder: b.sortOrder })
+    reply.code(204).send()
+  })
+
+  app.delete<{ Body: { key: string } }>('/api/tags/schema/groups', async (req, reply) => {
+    if (!req.body?.key) return reply.code(400).send({ error: 'key required' })
+    deleteTagGroup(getDb(), req.body.key)
+    reply.code(204).send()
+  })
+
+  app.put<{ Body: { vocabKey: string; value: string } }>('/api/tags/schema/vocabularies', async (req, reply) => {
+    const b = req.body
+    if (!b?.vocabKey || !b?.value) return reply.code(400).send({ error: 'vocabKey, value required' })
+    upsertTagVocabularyValue(getDb(), b.vocabKey, b.value)
+    reply.code(204).send()
+  })
+
+  app.delete<{ Body: { vocabKey: string; value: string } }>('/api/tags/schema/vocabularies', async (req, reply) => {
+    const b = req.body
+    if (!b?.vocabKey || !b?.value) return reply.code(400).send({ error: 'vocabKey, value required' })
+    deleteTagVocabularyValue(getDb(), b.vocabKey, b.value)
+    reply.code(204).send()
+  })
+
   app.get<{ Querystring: { path: string } }>('/api/tags', async (req, reply) => {
     const { path: filePath } = req.query
     if (!filePath) return reply.code(400).send({ error: 'path required' })
@@ -1591,8 +1633,14 @@ async function start() {
 
     const deleted: string[] = []
     const errors: Array<{ path: string; error: string }> = []
+    const allowedRoots = [config.libraryPath, config.inboxPath, config.backupPath].filter(Boolean).map(r => path.resolve(r as string))
 
     for (const filePath of filePaths) {
+      const resolved = path.resolve(filePath)
+      if (!allowedRoots.some(root => resolved === root || resolved.startsWith(root + path.sep))) {
+        errors.push({ path: filePath, error: 'path outside configured roots' })
+        continue
+      }
       try {
         await fs.unlink(filePath)
         deleted.push(filePath)

@@ -6,6 +6,7 @@ import { ID3_GENRES_SORTED, useId3GenresVersion } from '../data/id3genres.js'
 import FixDialog from '../components/FixDialog.jsx'
 import UnhealthyAlbumsPanel from '../components/UnhealthyAlbumsPanel.jsx'
 import BatchRefetchDialog from '../components/BatchRefetchDialog.jsx'
+import { toast } from '../components/Toast.jsx'
 
 // Column widths for tags that need specific sizing in the grid
 const COL_WIDTHS = {
@@ -271,7 +272,7 @@ const LibraryGrid = ({ onAddMusic }) => {
       setEdits({})
       fetchTracks()
     } else {
-      alert(`${failed} track(s) failed to save. Check the console for details.`)
+      toast(`${failed} track(s) failed to save. Check the console for details.`, { tone: 'error' })
       results.forEach((r) => r.status === 'rejected' && console.error(`Track write failed:`, r.reason))
     }
     setCommitting(false)
@@ -338,7 +339,7 @@ const LibraryGrid = ({ onAddMusic }) => {
             const keys = new Set(albums.map(a => `${a.albumartist || ''}\u0000${a.album || ''}`))
             const paths = tracks.filter(t => keys.has(`${t.albumartist || t.artist || ''}\u0000${t.album || 'Unknown Album'}`)).map(t => t.path).filter(Boolean)
             if (paths.length) setBatchPaths(paths)
-          } catch (e) { console.error(e); alert(e.message) }
+          } catch (e) { console.error(e); toast(e.message, { tone: 'error' }) }
         }}>↻ Refetch unhealthy</button>}
         {!unhealthyOnly && <div style={{ position: "relative" }}>
           <button className="btn sm" onClick={() => setColMenu(m => !m)}>

@@ -7,6 +7,7 @@ import LibraryGrid from './views/LibraryGrid.jsx'
 import ArtView from './views/ArtView.jsx'
 import SettingsView from './views/SettingsView.jsx'
 import AddMusicDialog from './components/AddMusicDialog.jsx'
+import { ToastHost } from './components/Toast.jsx'
 import { hydrateTagSchema } from './data/tags.js'
 import { hydrateId3Genres } from './data/id3genres.js'
 
@@ -47,6 +48,7 @@ export default function App() {
 
   return (
     <>
+      <ToastHost />
       <Routes>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardView onAddMusic={openAddMusic} />} />
