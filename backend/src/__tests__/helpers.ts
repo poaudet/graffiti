@@ -91,6 +91,9 @@ const SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_tracks_albumartist ON tracks (albumartist COLLATE NOCASE);
   CREATE INDEX IF NOT EXISTS idx_tracks_album       ON tracks (album COLLATE NOCASE);
   CREATE INDEX IF NOT EXISTS idx_tracks_artist      ON tracks (artist COLLATE NOCASE);
+  CREATE INDEX IF NOT EXISTS idx_tracks_health     ON tracks (health_score);
+  CREATE INDEX IF NOT EXISTS idx_tracks_genre      ON tracks (genre COLLATE NOCASE);
+  CREATE INDEX IF NOT EXISTS idx_tracks_date       ON tracks (date);
   CREATE TABLE IF NOT EXISTS acoustid_submission_queue (
     submission_id   INTEGER PRIMARY KEY,
     path            TEXT NOT NULL,
