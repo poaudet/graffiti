@@ -32,6 +32,15 @@ function leadingNumber(value: unknown): number {
   return m ? parseFloat(m[0]) : NaN
 }
 
+// "m:ss" (or "h:mm:ss") duration to seconds, e.g. "3:07" -> 187. NaN otherwise.
+function durationSeconds(value: unknown): number {
+  const parts = toText(value).trim().split(':')
+  if (parts.length < 2 || parts.length > 3) return NaN
+  if (!parts.every(p => /^\d+$/.test(p))) return NaN
+  const nums = parts.map(Number)
+  return nums.length === 2 ? nums[0] * 60 + nums[1] : nums[0] * 3600 + nums[1] * 60 + nums[2]
+}
+
 // A single filter expression against one cell value.
 export function matchesExpr(value: unknown, expr: string): boolean {
   const raw = expr.trim()
@@ -81,6 +90,12 @@ export function matchesExpr(value: unknown, expr: string): boolean {
 
 function compareValues(a: unknown, b: unknown, sortKey: string): number {
   if (NUMERIC_KEYS.has(sortKey)) {
+    // Durations are stored as "m:ss"; compare by total seconds so "10:00" > "3:00".
+    if (sortKey === 'dur') {
+      const da = durationSeconds(a)
+      const db = durationSeconds(b)
+      if (!Number.isNaN(da) && !Number.isNaN(db)) return da - db
+    }
     const na = leadingNumber(a)
     const nb = leadingNumber(b)
     if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb

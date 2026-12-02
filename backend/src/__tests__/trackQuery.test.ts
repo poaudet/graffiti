@@ -75,6 +75,18 @@ describe('applyTrackQuery', () => {
     assert.deepEqual(desc.rows.map(r => r.id), [1, 2, 3])
   })
 
+  test('duration sort compares m:ss numerically', () => {
+    const rows = [
+      { id: 1, dur: '10:00' },
+      { id: 2, dur: '3:00' },
+      { id: 3, dur: '2:59' },
+    ]
+    const asc = applyTrackQuery(rows, { sortKey: 'dur', sortDir: 'asc' })
+    assert.deepEqual(asc.rows.map(r => r.id), [3, 2, 1])
+    const desc = applyTrackQuery(rows, { sortKey: 'dur', sortDir: 'desc' })
+    assert.deepEqual(desc.rows.map(r => r.id), [1, 2, 3])
+  })
+
   test('pagination slices filtered set and total reflects filter', () => {
     const r = applyTrackQuery(rows, { filters: { genre: 'rock' }, limit: 1, offset: 0 })
     assert.equal(r.total, 1)
