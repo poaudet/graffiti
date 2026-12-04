@@ -14,7 +14,16 @@ function applyTemplate(template: string, tags: Record<string, string | string[]>
   }
   return template
     .replace(/%extension%/g, ext)
+    .replace(/%date%/g, () => extractYear(get('date')) || 'Unknown')
     .replace(/%(\w+)%/g, (_, key) => get(key) || 'Unknown')
+}
+
+export function extractYear(value: string): string {
+  const v = value.trim()
+  const m = v.match(/(?<!\d)\d{4}(?!\d)/)
+  if (m) return m[0]
+  const parsed = new Date(v)
+  return v && !Number.isNaN(parsed.getTime()) ? String(parsed.getUTCFullYear()) : ''
 }
 
 function sanitizePart(part: string): string {
