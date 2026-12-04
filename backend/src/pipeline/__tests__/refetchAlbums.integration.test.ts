@@ -11,7 +11,7 @@ import { initDrivers, driverFor } from '../../drivers/index.js'
 import { rescanFile } from '../../scanner.js'
 import { refetchAlbums } from '../refetchAlbums.js'
 
-test('automatic refetch skips scores at the threshold and applies a unique higher-scored match', async t => {
+test('automatic refetch reports threshold skips and applies a match when the threshold is lowered', async t => {
   const exec = promisify(execFile)
   const ffmpeg = process.env.TEST_FFMPEG ?? 'ffmpeg'
   const atomic = process.env.TEST_ATOMIC_PARSLEY ?? 'AtomicParsley'
@@ -32,7 +32,7 @@ test('automatic refetch skips scores at the threshold and applies a unique highe
   const db = getDb()
   t.after(() => db.close())
   db.prepare('INSERT INTO track_tag_prefs (path, tag_key) VALUES (?, ?)').run(file, 'date')
-  let score = 95
+  const score = 95
   const originalFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = originalFetch })
   globalThis.fetch = async (input) => {
@@ -48,11 +48,12 @@ test('automatic refetch skips scores at the threshold and applies a unique highe
     throw new Error(`Unexpected request: ${url}`)
   }
   const config = await readConfig()
-  const skipped = await refetchAlbums([file], config, () => {}, false, 95)
+  const events: import('../refetchAlbums.js').RefetchEvent[] = []
+  const skipped = await refetchAlbums([file], config, event => events.push(event), false, 95)
   assert.equal(skipped[0].nSkipped, 1)
+  assert.ok(events.some(event => 'status' in event && event.status === 'skipped' && event.message === 'No search score above 95%'))
   assert.equal((await driver.readTags(file)).musicbrainz_releaseid, undefined)
-  score = 96
-  const applied = await refetchAlbums([file], config, () => {}, false, 95)
+  const applied = await refetchAlbums([file], config, () => {}, false, 90)
   assert.equal(applied[0].nWritten, 1)
   const tags = await driver.readTags(file)
   assert.equal(tags.musicbrainz_releaseid, 'release-id')

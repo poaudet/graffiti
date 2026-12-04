@@ -1,5 +1,5 @@
 import path from 'path'
-import { lookupReleasesText, type MBReleaseCandidate } from './musicbrainz.js'
+import { formatArtistCredit, lookupReleasesText, type MBReleaseCandidate } from './musicbrainz.js'
 import { fetchCoverArt } from './coverart.js'
 import { addEmbeddedArt } from '../art.js'
 import { driverFor } from '../drivers/index.js'
@@ -47,6 +47,22 @@ export function findConfidentReleaseCandidate(
     normalizeMusicBrainzText(candidate.artist) === normalizeMusicBrainzText(artist)
   ).sort((a, b) => b.score - a.score)
   return matches.length && (!matches[1] || matches[0].score > matches[1].score) ? matches[0] : undefined
+}
+
+export function explainReleaseRejection(
+  candidates: MBReleaseCandidate[], artist: string, album: string, trackCount: number, minScore: number
+): string {
+  if (!candidates.length) return 'No MusicBrainz search results'
+  const scored = candidates.filter(c => Number.isFinite(c.score) && c.score > minScore && c.score <= 100)
+  if (!scored.length) return `No search score above ${minScore}%`
+  const named = scored.filter(c =>
+    normalizeMusicBrainzText(c.title) === normalizeMusicBrainzText(album) &&
+    normalizeMusicBrainzText(c.artist) === normalizeMusicBrainzText(artist)
+  )
+  if (!named.length) return 'No exact artist and album match above the search score threshold'
+  const counted = named.filter(c => c.totalTracks === trackCount)
+  if (!counted.length) return `No exact match with ${trackCount} tracks`
+  return 'Multiple matching releases share the highest search score; select a release manually'
 }
 
 export function preserveMorePreciseDate(existing: string | undefined, proposed: string): string {
@@ -138,7 +154,7 @@ async function fetchReleaseDetails(
     const rel: any = await res.json()
 
     const ac: any[] = rel['artist-credit'] ?? []
-    const albumArtist = ac.map(x => typeof x === 'string' ? x : (x as { artist?: { name: string } }).artist?.name ?? '').join('')
+    const albumArtist = formatArtistCredit(ac)
 
     const labelInfo: any[] = rel['label-info'] ?? []
     const firstLabel = labelInfo.find((li: any) => li.label?.name)
@@ -220,6 +236,7 @@ export async function refetchAlbums(
       emit({ path: group.paths[0], step: 'resolve', status: 'running' })
 
       let release: ReleaseDetails | null = null
+      let resolveMessage = minScore === undefined ? 'No MusicBrainz release found' : 'No MusicBrainz release found above the score threshold'
 
       // Try every release ID seen in this album group (tracks from different
       // pressings of the same album may carry different MusicBrainz release IDs).
@@ -239,17 +256,22 @@ export async function refetchAlbums(
           const best = minScore === undefined
             ? findExactReleaseCandidate(candidates, group.albumartist, group.album)
             : findConfidentReleaseCandidate(candidates, group.albumartist, group.album, group.tracks.length, minScore)
-          if (best) release = await fetchReleaseDetails(best.id, creds, acquireMB)
+          if (best) {
+            release = await fetchReleaseDetails(best.id, creds, acquireMB)
+            if (!release) resolveMessage = 'Could not fetch MusicBrainz release details'
+          } else if (minScore !== undefined) {
+            resolveMessage = explainReleaseRejection(candidates, group.albumartist, group.album, group.tracks.length, minScore)
+          }
         } catch (e) {
-          emit({ path: group.paths[0], step: 'resolve', status: 'warn', message: (e as Error).message })
+          resolveMessage = `MusicBrainz search failed: ${(e as Error).message}`
         }
       }
 
       if (!release) {
-        emit({ path: group.paths[0], step: 'resolve', status: 'error', message: minScore === undefined ? 'No MusicBrainz release found' : 'No unique matching release above the score threshold' })
+        emit({ path: group.paths[0], step: 'resolve', status: 'error', message: resolveMessage })
         result.skippedPaths = group.paths
         result.nSkipped = group.paths.length
-        emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'skipped', message: minScore === undefined ? 'No MB release found' : 'No unique matching release above the score threshold' })
+        emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'skipped', message: resolveMessage })
         results.push(result)
         continue
       }

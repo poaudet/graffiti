@@ -119,6 +119,13 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete, automat
     } catch (e) { setError(e.message) }
   }
 
+  const startNewRun = () => {
+    setStatuses({})
+    setEvents([])
+    setError(null)
+    setStarted(false)
+  }
+
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'oklch(0 0 0 / 0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => !running && onClose()}>
       <div onClick={e => e.stopPropagation()} style={{ background: 'var(--bg-1)', border: '2px solid var(--line)', boxShadow: '4px 4px 0 var(--cyan)', width: 'min(96vw, 700px)', maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}>
@@ -135,7 +142,7 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete, automat
           {!started && <p style={{ fontSize: 12, color: 'var(--ink-3)' }}>Ready to refetch metadata and cover art for {paths.length} tracks. Albums are processed sequentially with MusicBrainz rate limiting.</p>}
           {automatic && !started && <>
             <label style={{ fontSize: 12 }}>MusicBrainz search score greater than <input className="field" type="number" min="0" max="99" value={minScore} onChange={e => setMinScore(e.target.value)} style={{ width: 65 }} />%</label>
-            <p style={{ fontSize: 11, color: 'var(--ink-3)' }}>Search scores are not identity confidence. Only unique exact artist/album matches with the same track count are applied; ambiguous releases are skipped.</p>
+            <p style={{ fontSize: 11, color: 'var(--ink-3)' }}>This is MusicBrainz's search score, not the track/fingerprint match shown in manual search. Only unique exact artist/album matches with the same track count are applied; tied releases are skipped.</p>
           </>}
           {running && <p style={{ fontSize: 12, color: 'var(--ink-3)' }}>Processing… {doneCount} album results received</p>}
           {error && <div style={{ color: 'var(--pink)', fontSize: 12, marginBottom: 10 }}>{error}</div>}
@@ -159,6 +166,7 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete, automat
         <div style={{ padding: '12px 20px', borderTop: '1.5px solid var(--line)', display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-2)' }}>
           {!started && <button className="btn primary" disabled={!paths.length || (automatic && (minScore === '' || !Number.isFinite(Number(minScore)) || Number(minScore) < 0 || Number(minScore) >= 100))} onClick={() => run(paths)}>{automatic ? 'Start automatic refetch' : 'Start refetch'}</button>}
           {!running && started && !dryRun && <button className="btn" onClick={resume}>Resume unfinished</button>}
+          {!running && started && automatic && <button className="btn" onClick={startNewRun}>Start new run</button>}
           {!running && started && dryRun && doneCount > 0 && <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>Apply each previewed album separately.</span>}
           {running && <button className="btn ghost" disabled>Running…</button>}
           {!running && started && <button className="btn" onClick={onClose}>Close</button>}

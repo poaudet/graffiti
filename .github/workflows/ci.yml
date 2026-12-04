@@ -36,7 +36,15 @@ jobs:
       - name: Install audio tools used by tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg flac vorbis-tools atomicparsley libchromaprint-tools
+          sudo apt-get install -y --no-install-recommends ffmpeg flac vorbis-tools libchromaprint-tools
+      - name: Build production AtomicParsley
+        working-directory: .
+        run: |
+          docker build --target atomicparsley -t graffiti-ci-atomicparsley .
+          container=$(docker create graffiti-ci-atomicparsley)
+          docker cp "$container:/usr/local/bin/AtomicParsley" /tmp/graffiti-AtomicParsley
+          docker rm "$container"
+          echo "TEST_ATOMIC_PARSLEY=/tmp/graffiti-AtomicParsley" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm test
