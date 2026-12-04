@@ -41,6 +41,12 @@ export interface MBReleaseCandidate {
   disambiguation: string | null
 }
 
+export class MusicBrainzSearchError extends Error {
+  constructor(public readonly status: number) {
+    super(`MusicBrainz search HTTP ${status}`)
+  }
+}
+
 export function formatArtistCredit(credits: Array<{ name?: string; joinphrase?: string; artist?: { name?: string } } | string>): string {
   return credits.map(credit => typeof credit === 'string'
     ? credit
@@ -73,7 +79,7 @@ export async function lookupReleasesText(
     `https://musicbrainz.org/ws/2/release?query=${encodeURIComponent(parts)}&fmt=json&limit=${limit}&inc=artist-credits+media`,
     { headers }
   )
-  if (!res.ok) throw new Error(`MusicBrainz search HTTP ${res.status}`)
+  if (!res.ok) throw new MusicBrainzSearchError(res.status)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const data = await res.json() as any
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

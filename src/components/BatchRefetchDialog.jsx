@@ -142,7 +142,7 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete, automat
           {!started && <p style={{ fontSize: 12, color: 'var(--ink-3)' }}>Ready to refetch metadata and cover art for {paths.length} tracks. Albums are processed sequentially with MusicBrainz rate limiting.</p>}
           {automatic && !started && <>
             <label style={{ fontSize: 12 }}>MusicBrainz search score greater than <input className="field" type="number" min="0" max="99" value={minScore} onChange={e => setMinScore(e.target.value)} style={{ width: 65 }} />%</label>
-            <p style={{ fontSize: 11, color: 'var(--ink-3)' }}>This is MusicBrainz's search score, not the track/fingerprint match shown in manual search. Only unique exact artist/album matches with the same track count are applied; tied releases are skipped.</p>
+            <p style={{ fontSize: 11, color: 'var(--ink-3)' }}>This is MusicBrainz's search score, not the track/fingerprint match shown in manual search. Exact artist/album matches with the same track count are eligible; the first highest-scoring release is applied.</p>
           </>}
           {running && <p style={{ fontSize: 12, color: 'var(--ink-3)' }}>Processing… {doneCount} album results received</p>}
           {error && <div style={{ color: 'var(--pink)', fontSize: 12, marginBottom: 10 }}>{error}</div>}

@@ -1,5 +1,5 @@
 import path from 'path'
-import { formatArtistCredit, lookupReleasesText, type MBReleaseCandidate } from './musicbrainz.js'
+import { formatArtistCredit, lookupReleasesText, MusicBrainzSearchError, type MBReleaseCandidate } from './musicbrainz.js'
 import { fetchCoverArt } from './coverart.js'
 import { addEmbeddedArt } from '../art.js'
 import { driverFor } from '../drivers/index.js'
@@ -18,6 +18,25 @@ export type RefetchEvent =
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+export async function lookupReleasesForRefetch(
+  artist: string,
+  album: string,
+  creds: { username: string; password: string } | undefined,
+  limit: number,
+  acquireMB: () => Promise<void>
+): Promise<MBReleaseCandidate[]> {
+  const delays = [1000, 3000, 5000]
+  for (const delay of delays) {
+    try {
+      return await lookupReleasesText(artist, album, creds, limit, acquireMB)
+    } catch (error) {
+      if (!(error instanceof MusicBrainzSearchError) || error.status !== 503) throw error
+      await sleep(delay)
+    }
+  }
+  return lookupReleasesText(artist, album, creds, limit, acquireMB)
 }
 
 export function normalizeMusicBrainzText(value: string): string {
@@ -46,7 +65,7 @@ export function findConfidentReleaseCandidate(
     normalizeMusicBrainzText(candidate.title) === normalizeMusicBrainzText(album) &&
     normalizeMusicBrainzText(candidate.artist) === normalizeMusicBrainzText(artist)
   ).sort((a, b) => b.score - a.score)
-  return matches.length && (!matches[1] || matches[0].score > matches[1].score) ? matches[0] : undefined
+  return matches[0]
 }
 
 export function explainReleaseRejection(
@@ -60,9 +79,7 @@ export function explainReleaseRejection(
     normalizeMusicBrainzText(c.artist) === normalizeMusicBrainzText(artist)
   )
   if (!named.length) return 'No exact artist and album match above the search score threshold'
-  const counted = named.filter(c => c.totalTracks === trackCount)
-  if (!counted.length) return `No exact match with ${trackCount} tracks`
-  return 'Multiple matching releases share the highest search score; select a release manually'
+  return `No exact match with ${trackCount} tracks`
 }
 
 export function preserveMorePreciseDate(existing: string | undefined, proposed: string): string {
@@ -252,7 +269,7 @@ export async function refetchAlbums(
       // Fall back to a text search when no stored release ID resolved.
       if (!release && (minScore !== undefined || group.releaseIds.length === 0)) {
         try {
-          const candidates = await lookupReleasesText(group.albumartist, group.album, creds, minScore === undefined ? 10 : 100, acquireMB)
+          const candidates = await lookupReleasesForRefetch(group.albumartist, group.album, creds, minScore === undefined ? 10 : 100, acquireMB)
           const best = minScore === undefined
             ? findExactReleaseCandidate(candidates, group.albumartist, group.album)
             : findConfidentReleaseCandidate(candidates, group.albumartist, group.album, group.tracks.length, minScore)

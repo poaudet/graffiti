@@ -106,7 +106,7 @@ The **Library** tab offers two views:
 Click any album to see its tags, health status, and available actions. Selecting an artist or album edits tags in bulk.
 The health filter shows albums whose rounded average track health is below 100%; albums without a health score are excluded. Artist counts and bulk edits still cover the whole artist.
 
-**Auto-refetch unhealthy albums** processes albums with at least one track below 100% health. It applies album metadata and cover art only when a unique exact artist/album match has the same track count and a MusicBrainz search score strictly above the chosen threshold. This search score differs from the track/fingerprint match shown in manual search and is not identity confidence. Ambiguous or incomplete albums are skipped with a reason; use **Start new run** to retry them with a different threshold. Existing per-tag local preferences are respected.
+**Auto-refetch unhealthy albums** processes albums with at least one track below 100% health. It applies album metadata and cover art from the first highest-scoring exact artist/album match with the same track count and a MusicBrainz search score strictly above the chosen threshold. This search score differs from the track/fingerprint match shown in manual search and is not identity confidence. Albums without a qualifying match are skipped with a reason; use **Start new run** to retry them with a different threshold. MusicBrainz search HTTP 503 responses are retried after 1, 3 and 5 seconds before skipping. Existing per-tag local preferences are respected.
 
 **Audit file tags** compares each file against the database without writing. Review discrepancies and errors before choosing **Repair differing files**, which writes the stored values and verifies them.
 
