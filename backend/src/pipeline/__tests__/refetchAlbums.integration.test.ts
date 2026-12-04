@@ -37,10 +37,10 @@ test('automatic refetch reports threshold skips and applies a match when the thr
   t.after(() => { globalThis.fetch = originalFetch })
   globalThis.fetch = async (input) => {
     const url = String(input)
-    if (url.includes('/release?query=')) return Response.json({ releases: [{
-      id: 'release-id', title: 'Album', score,
+    if (url.includes('/release?query=')) return Response.json({ releases: ['release-id', 'second-release-id'].map(id => ({
+      id, title: 'Album', score,
       'artist-credit': [{ artist: { name: 'Artist' } }], media: [{ 'track-count': 1 }],
-    }] })
+    })) })
     if (url.includes('/release/release-id?')) return Response.json({
       id: 'release-id', title: 'Album', date: '2000',
       'artist-credit': [{ artist: { name: 'Artist' } }], media: [{ 'track-count': 1 }],

@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { findExactReleaseCandidate, findConfidentReleaseCandidate, explainReleaseRejection, preserveMorePreciseDate, groupByAlbum } from '../refetchAlbums.js'
+import { findExactReleaseCandidate, findConfidentReleaseCandidate, explainReleaseRejection, preserveMorePreciseDate, groupByAlbum, lookupReleasesForRefetch } from '../refetchAlbums.js'
 import type { MBReleaseCandidate } from '../musicbrainz.js'
 
 function candidate(overrides: Partial<MBReleaseCandidate> = {}): MBReleaseCandidate {
@@ -33,13 +33,15 @@ describe('album refetch candidate selection', () => {
     ], 'Artist Name', 'Album Title'), undefined)
   })
 
-  test('requires a unique exact match with the complete track count and score strictly above the threshold', () => {
+  test('selects the first highest-scoring exact match with the complete track count above the threshold', () => {
     const find = (candidates: MBReleaseCandidate[]) => findConfidentReleaseCandidate(candidates, 'Artist Name', 'Album Title', 10, 90)
     assert.equal(find([candidate({ score: 90 })]), undefined)
     assert.equal(find([candidate({ totalTracks: 11 })]), undefined)
     assert.equal(find([candidate({ artist: 'Other' })]), undefined)
-    assert.equal(find([candidate({ id: 'a' }), candidate({ id: 'b' })]), undefined)
+    assert.equal(find([candidate({ id: 'a' }), candidate({ id: 'b' })])?.id, 'a')
     assert.equal(find([candidate({ id: 'a' }), candidate({ id: 'b', score: 95 })])?.id, 'a')
+    assert.equal(find([candidate({ id: 'a', score: 95 }), candidate({ id: 'b' }), candidate({ id: 'c' })])?.id, 'b')
+    assert.equal(find([candidate({ id: 'wrong', totalTracks: 11 }), candidate({ id: 'right', score: 95 })])?.id, 'right')
   })
 
   test('explains which automatic matching safeguard rejected the results', () => {
@@ -48,8 +50,38 @@ describe('album refetch candidate selection', () => {
     assert.match(explain([candidate({ score: 95 })]), /above 95%/)
     assert.match(explain([candidate({ artist: 'Other' })]), /exact artist and album/)
     assert.match(explain([candidate({ totalTracks: 11 })]), /10 tracks/)
-    assert.match(explain([candidate({ id: 'a' }), candidate({ id: 'b' })]), /Multiple matching releases/)
   })
+})
+
+describe('album refetch search retries', () => {
+  for (const scenario of [
+    { name: 'succeeds on the final retry', statuses: [503, 503, 503, 200], delays: [1000, 3000, 5000], error: undefined },
+    { name: 'skips after three retries', statuses: [503, 503, 503, 503], delays: [1000, 3000, 5000], error: /MusicBrainz search HTTP 503/ },
+    { name: 'stops retrying after success', statuses: [503, 200], delays: [1000], error: undefined },
+    { name: 'does not retry other HTTP errors', statuses: [404], delays: [], error: /MusicBrainz search HTTP 404/ },
+  ]) {
+    test(scenario.name, async t => {
+      const delays: number[] = []
+      const order: string[] = []
+      t.mock.method(globalThis, 'setTimeout', ((callback: () => void, delay: number) => {
+        delays.push(delay)
+        queueMicrotask(callback)
+        return 0
+      }) as typeof setTimeout)
+      let calls = 0
+      t.mock.method(globalThis, 'fetch', async () => {
+        order.push('fetch')
+        const status = scenario.statuses[calls++]
+        return status === 200 ? Response.json({ releases: [] }) : new Response(null, { status })
+      })
+      const search = () => lookupReleasesForRefetch('Artist', 'Album', undefined, 100, async () => { order.push('limit') })
+      if (scenario.error) await assert.rejects(search, scenario.error)
+      else assert.deepEqual(await search(), [])
+      assert.equal(calls, scenario.statuses.length)
+      assert.deepEqual(delays, scenario.delays)
+      assert.deepEqual(order, Array.from({ length: calls }, () => ['limit', 'fetch']).flat())
+    })
+  }
 })
 
 describe('album refetch date precision', () => {
