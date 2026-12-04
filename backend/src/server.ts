@@ -23,6 +23,7 @@ import { processFiles, hasEmbeddedArt, type ProcessEvent } from './pipeline/proc
 import { refetchAlbums, type RefetchEvent } from './pipeline/refetchAlbums.js'
 import { runReplayGain } from './pipeline/replaygain.js'
 import { promoteFiles } from './pipeline/promote.js'
+import { auditTags } from './pipeline/tagAudit.js'
 import { startBatchJob, waitForBatchJob, snapshotJob, listBatchJobs, getBatchJob, dismissBatchJob } from './batch.js'
 import { computeHealth } from './pipeline/health.js'
 import { lookupAcoustID, submitAcoustID, batchSubmitAcoustID, getSubmissionStatus, listAcoustIDsByMbid } from './pipeline/acoustid.js'
@@ -1380,6 +1381,18 @@ async function start() {
       }
     }
     return { albums: [...byAlbum.values()].sort((a, b) => a.health_score - b.health_score), total: byAlbum.size }
+  })
+
+  // Compare the database snapshot with the tags on disk; repair is explicit.
+  app.post<{ Body: { paths?: string[]; repair?: boolean } }>('/api/library/audit-tags', async (req, reply) => {
+    const { paths, repair = false } = req.body ?? {}
+    if (paths !== undefined && (!Array.isArray(paths) || paths.some(p => typeof p !== 'string'))) {
+      reply.code(400); return { error: 'paths must be an array of strings' }
+    }
+    if (repair && !paths?.length) {
+      reply.code(400); return { error: 'paths required for repair' }
+    }
+    return { results: await auditTags(paths ? [...new Set(paths)] : undefined, repair) }
   })
 
   // --- Library refetch albums (targeted MB + cover art, no fingerprint) ---

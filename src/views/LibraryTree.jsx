@@ -7,6 +7,7 @@ import { ID3_GENRES_SORTED } from '../data/id3genres.js'
 import FixDialog from '../components/FixDialog.jsx'
 import { albumsBelowFullHealth, avgHealth } from './libraryHealth.js'
 import BatchRefetchDialog from '../components/BatchRefetchDialog.jsx'
+import TagAuditDialog from '../components/TagAuditDialog.jsx'
 
 const MIN_PANEL = 220
 const MAX_PANEL = 600
@@ -24,6 +25,7 @@ const LibraryTree = ({ onAddMusic }) => {
   const [scanResult, setScanResult] = React.useState(null)
   const [batchPaths, setBatchPaths] = React.useState(null)
   const [batchError, setBatchError] = React.useState(null)
+  const [tagAuditOpen, setTagAuditOpen] = React.useState(false)
 
   const [open, setOpen] = React.useState({})
   const [sel, setSel] = React.useState(null)
@@ -269,6 +271,7 @@ const LibraryTree = ({ onAddMusic }) => {
           </label>
           <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line-soft)' }}>
             <button className="btn sm" onClick={refetchUnhealthy}>Auto-refetch unhealthy albums</button>
+            <button className="btn sm" onClick={() => setTagAuditOpen(true)}>Audit file tags</button>
             {batchError && <div style={{ color: 'var(--pink)', fontSize: 11 }}>{batchError}</div>}
           </div>
 
@@ -393,6 +396,7 @@ const LibraryTree = ({ onAddMusic }) => {
 
       <StatusBar left={statusLeft} right="Click ↻ to scan · Click a cell to edit" />
       {batchPaths && <BatchRefetchDialog paths={batchPaths} automatic onClose={() => setBatchPaths(null)} onComplete={fetchTree} />}
+      {tagAuditOpen && <TagAuditDialog onClose={() => setTagAuditOpen(false)} onComplete={fetchTree} />}
     </div>
   )
 }

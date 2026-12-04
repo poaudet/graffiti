@@ -106,6 +106,8 @@ The health filter shows albums whose rounded average track health is below 100%;
 
 **Auto-refetch unhealthy albums** processes albums with at least one track below 100% health. It applies album metadata and cover art only when a unique exact artist/album match has the same track count and a MusicBrainz search score strictly above the chosen threshold. Search scores are not identity confidence; ambiguous or incomplete albums are skipped. Existing per-tag local preferences are respected.
 
+**Audit file tags** compares each file against the database without writing. Review discrepancies and errors before choosing **Repair differing files**, which writes the stored values and verifies them.
+
 ### Library health
 
 The **Dashboard** surfaces albums with incomplete or inconsistent metadata. Each flagged item shows what's wrong and offers a quick-fix action. **Fix all** runs the fix flow across every flagged album in one batch. More serious issues link through to the full review flow.
