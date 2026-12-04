@@ -108,6 +108,8 @@ The health filter shows albums whose rounded average track health is below 100%;
 
 **Audit file tags** compares each file against the database without writing. Review discrepancies and errors before choosing **Repair differing files**, which writes the stored values and verifies them.
 
+**Review file paths** lists indexed files that do not match the current path template, using database tags and the same path rules as inbox promotion. Select files to move after reviewing their destinations. Existing files are never overwritten; refresh the list if tags or settings change.
+
 ### Library health
 
 The **Dashboard** surfaces albums with incomplete or inconsistent metadata. Each flagged item shows what's wrong and offers a quick-fix action. **Fix all** runs the fix flow across every flagged album in one batch. More serious issues link through to the full review flow.

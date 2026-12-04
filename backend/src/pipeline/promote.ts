@@ -21,6 +21,12 @@ function sanitizePart(part: string): string {
   return part.replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^\.+|\.+$/g, '').trim() || '_'
 }
 
+export function libraryDestination(filePath: string, tags: Record<string, string | string[]>, config: Config): string {
+  const ext = path.extname(filePath).slice(1).toLowerCase()
+  const relPath = applyTemplate(config.pathTemplate, tags, config.lowercaseExtension ? ext : ext.toUpperCase())
+  return path.join(config.libraryPath, ...relPath.split('/').map(sanitizePart))
+}
+
 export async function promoteFiles(
   filePaths: string[],
   config: Config,
@@ -32,10 +38,7 @@ export async function promoteFiles(
     try {
       const driver = driverFor(filePath)
       const tags = await driver.readTags(filePath)
-      const ext = path.extname(filePath).slice(1).toLowerCase()
-      const relPath = applyTemplate(config.pathTemplate, tags as Record<string, string | string[]>, config.lowercaseExtension ? ext : ext.toUpperCase())
-      const parts = relPath.split('/').map(sanitizePart)
-      const destPath = path.join(config.libraryPath, ...parts)
+      const destPath = libraryDestination(filePath, tags, config)
       const createdRoot = await fs.mkdir(path.dirname(destPath), { recursive: true })
       try {
         await fs.rename(filePath, destPath)

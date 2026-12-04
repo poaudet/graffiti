@@ -24,6 +24,7 @@ import { refetchAlbums, type RefetchEvent } from './pipeline/refetchAlbums.js'
 import { runReplayGain } from './pipeline/replaygain.js'
 import { promoteFiles } from './pipeline/promote.js'
 import { auditTags } from './pipeline/tagAudit.js'
+import { organizeLibrary, reviewLibraryPaths } from './pipeline/organizeLibrary.js'
 import { startBatchJob, waitForBatchJob, snapshotJob, listBatchJobs, getBatchJob, dismissBatchJob } from './batch.js'
 import { computeHealth } from './pipeline/health.js'
 import { lookupAcoustID, submitAcoustID, batchSubmitAcoustID, getSubmissionStatus, listAcoustIDsByMbid } from './pipeline/acoustid.js'
@@ -1381,6 +1382,16 @@ async function start() {
       }
     }
     return { albums: [...byAlbum.values()].sort((a, b) => a.health_score - b.health_score), total: byAlbum.size }
+  })
+
+  app.get('/api/library/path-review', async () => ({ results: reviewLibraryPaths(await readConfig()) }))
+  app.post<{ Body: { moves: Array<{ path: string; destination: string }> } }>('/api/library/path-review', async (req, reply) => {
+    const moves = req.body?.moves
+    if (!Array.isArray(moves) || !moves.length || moves.some(m => !m || typeof m.path !== 'string' || typeof m.destination !== 'string') ||
+        new Set(moves.map(m => m.path)).size !== moves.length) {
+      reply.code(400); return { error: 'moves must contain unique paths and reviewed destinations' }
+    }
+    return { results: await organizeLibrary(moves, await readConfig()) }
   })
 
   // Compare the database snapshot with the tags on disk; repair is explicit.
