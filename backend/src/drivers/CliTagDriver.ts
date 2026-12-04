@@ -405,14 +405,14 @@ export class CliTagDriver extends BaseTagDriver {
     for (const line of stdout.split('\n')) {
       const match = line.match(/Atom "([^"]+)" contains: (.+)/)
       if (!match) continue
-      const key = MP4_TO_KEY[match[1]]
+      const key = match[1] === 'gnre' ? 'genre' : MP4_TO_KEY[match[1]]
       if (key === 'tracknumber' || key === 'discnumber') {
         const number = match[2].trim().match(/^(\d+)(?:\s+of\s+(\d+))?$/)
         if (number) {
           tags[key] = number[1]
           if (number[2] && number[2] !== '0') tags[key === 'tracknumber' ? 'tracktotal' : 'disctotal'] = number[2]
         }
-      } else if (key) tags[key] = match[2].trim()
+      } else if (key && (match[1] !== 'gnre' || !tags.genre)) tags[key] = match[2].trim()
     }
     // Freeform atoms print as: Atom "----" [com.apple.iTunes;NAME] contains: value
     for (const line of stdout.split('\n')) {

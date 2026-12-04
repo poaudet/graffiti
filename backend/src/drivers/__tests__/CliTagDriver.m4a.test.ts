@@ -27,7 +27,7 @@ test('M4A tags round-trip and partial updates preserve totals and identifiers', 
   await driver.writeTags(file, {
     title: 'Björk', tracknumber: '1', tracktotal: '10', discnumber: '2', disctotal: '3',
     musicbrainz_recordingid: 'recording-id', musicbrainz_releaseid: 'release-id',
-    acoustid_id: 'acoustid', label: 'Example', catalognumber: 'CAT-1',
+    acoustid_id: 'acoustid', label: 'Example', catalognumber: 'CAT-1', genre: 'Rock',
   })
   let tags = await driver.readTags(file)
   assert.equal(tags.title, 'Björk')
@@ -40,6 +40,7 @@ test('M4A tags round-trip and partial updates preserve totals and identifiers', 
   assert.equal(tags.acoustid_id, 'acoustid')
   assert.equal(tags.label, 'Example')
   assert.equal(tags.catalognumber, 'CAT-1')
+  assert.equal(tags.genre, 'Rock')
 
   await driver.writeTags(file, { tracknumber: '3', musicbrainz_recordingid: 'new-id' })
   tags = await driver.readTags(file)
