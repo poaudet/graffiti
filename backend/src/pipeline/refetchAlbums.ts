@@ -3,7 +3,7 @@ import { lookupReleasesText, type MBReleaseCandidate } from './musicbrainz.js'
 import { fetchCoverArt } from './coverart.js'
 import { addEmbeddedArt } from '../art.js'
 import { driverFor } from '../drivers/index.js'
-import { getDb, getTrackByPath, TrackRow } from '../db.js'
+import { getDb, getTagPrefs, getTrackByPath, TrackRow } from '../db.js'
 import { computeHealth } from './health.js'
 import { makeRateLimiter } from './process.js'
 import { rescanFile } from '../scanner.js'
@@ -35,6 +35,18 @@ export function findExactReleaseCandidate(
     normalizeMusicBrainzText(candidate.title) === normalizedAlbum &&
     normalizeMusicBrainzText(candidate.artist) === normalizedArtist
   )
+}
+
+export function findConfidentReleaseCandidate(
+  candidates: MBReleaseCandidate[], artist: string, album: string, trackCount: number, minScore: number
+): MBReleaseCandidate | undefined {
+  const matches = candidates.filter(candidate =>
+    Number.isFinite(candidate.score) && candidate.score > minScore && candidate.score <= 100 &&
+    candidate.totalTracks === trackCount &&
+    normalizeMusicBrainzText(candidate.title) === normalizeMusicBrainzText(album) &&
+    normalizeMusicBrainzText(candidate.artist) === normalizeMusicBrainzText(artist)
+  ).sort((a, b) => b.score - a.score)
+  return matches.length && (!matches[1] || matches[0].score > matches[1].score) ? matches[0] : undefined
 }
 
 export function preserveMorePreciseDate(existing: string | undefined, proposed: string): string {
@@ -166,7 +178,8 @@ export async function refetchAlbums(
   filePaths: string[],
   config: Config,
   emit: (event: RefetchEvent) => void,
-  dryRun = false
+  dryRun = false,
+  minScore?: number
 ): Promise<RefetchResult[]> {
   const db = getDb()
   const ts = config.tagSettings ?? {}
@@ -210,7 +223,7 @@ export async function refetchAlbums(
 
       // Try every release ID seen in this album group (tracks from different
       // pressings of the same album may carry different MusicBrainz release IDs).
-      for (const rid of group.releaseIds) {
+      for (const rid of minScore === undefined ? group.releaseIds : []) {
         try {
           release = await fetchReleaseDetails(rid, creds, acquireMB)
           if (release) break
@@ -220,10 +233,12 @@ export async function refetchAlbums(
       }
 
       // Fall back to a text search when no stored release ID resolved.
-      if (!release && group.releaseIds.length === 0) {
+      if (!release && (minScore !== undefined || group.releaseIds.length === 0)) {
         try {
-          const candidates = await lookupReleasesText(group.albumartist, group.album, creds, 10, acquireMB)
-          const best = findExactReleaseCandidate(candidates, group.albumartist, group.album)
+          const candidates = await lookupReleasesText(group.albumartist, group.album, creds, minScore === undefined ? 10 : 100, acquireMB)
+          const best = minScore === undefined
+            ? findExactReleaseCandidate(candidates, group.albumartist, group.album)
+            : findConfidentReleaseCandidate(candidates, group.albumartist, group.album, group.tracks.length, minScore)
           if (best) release = await fetchReleaseDetails(best.id, creds, acquireMB)
         } catch (e) {
           emit({ path: group.paths[0], step: 'resolve', status: 'warn', message: (e as Error).message })
@@ -231,10 +246,10 @@ export async function refetchAlbums(
       }
 
       if (!release) {
-        emit({ path: group.paths[0], step: 'resolve', status: 'error', message: 'No MusicBrainz release found' })
+        emit({ path: group.paths[0], step: 'resolve', status: 'error', message: minScore === undefined ? 'No MusicBrainz release found' : 'No unique matching release above the score threshold' })
         result.skippedPaths = group.paths
         result.nSkipped = group.paths.length
-        emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'skipped', message: 'No MB release found' })
+        emit({ path: group.paths[0], phase: 'album', album: group.album, status: 'skipped', message: minScore === undefined ? 'No MB release found' : 'No unique matching release above the score threshold' })
         results.push(result)
         continue
       }
@@ -306,18 +321,19 @@ export async function refetchAlbums(
           try { tags = JSON.parse(t.tags_json || '{}') } catch { /* keep empty */ }
 
           // Merge proposed album-level tags
-          const merged: Record<string, string> = {}
-          for (const [k, v] of Object.entries(tags)) {
-            merged[k] = Array.isArray(v) ? (v[0] ?? '') : String(v)
-          }
+          const merged = { ...tags }
+          const changes: Record<string, string> = {}
+          const prefs = minScore === undefined ? new Set<string>() : (getTagPrefs(db, [t.path]).get(t.path) ?? new Set<string>())
           for (const [k, v] of Object.entries(proposedTags)) {
-            if (v === '' || v === null || v === undefined) continue
-            merged[k] = k === 'date' ? preserveMorePreciseDate(merged[k], v) : v
+            if (v === '' || v === null || v === undefined || prefs.has(k)) continue
+            const existing = firstStr(tags, k) ?? undefined
+            changes[k] = k === 'date' ? preserveMorePreciseDate(existing, v) : v
           }
 
           // Ensure MusicBrainz IDs are present
-          if (release.id) merged.musicbrainz_releaseid = release.id
-          if (release.releaseGroupId) merged.musicbrainz_releasegroupid = release.releaseGroupId
+          if (release.id) changes.musicbrainz_releaseid = release.id
+          if (release.releaseGroupId) changes.musicbrainz_releasegroupid = release.releaseGroupId
+          Object.assign(merged, changes)
 
           const tagsJson = JSON.stringify(merged)
 
@@ -328,13 +344,12 @@ export async function refetchAlbums(
 
           if (!dryRun) {
             const driver = driverFor(t.path)
-            await driver.writeTags(t.path, merged)
-            await rescanFile(t.path, driver)
+            await driver.writeTags(t.path, changes)
 
             // Verify the tags were actually persisted. readTags may throw or
             // return an empty map if the write did not take effect.
-            const written: Record<string, unknown> = await driver.readTags(t.path).catch(() => ({} as Record<string, unknown>))
-            const persisted = Object.entries(merged).every(([k, v]) => {
+            const written: Record<string, unknown> = await driver.readTags(t.path)
+            const persisted = Object.entries(changes).every(([k, v]) => {
               const got = written[k]
               if (got == null) return false
               return Array.isArray(got) ? got.includes(v) : String(got) === v
@@ -342,6 +357,7 @@ export async function refetchAlbums(
             if (!persisted) {
               throw new Error(`Tags not persisted for ${t.path}`)
             }
+            await rescanFile(t.path, driver)
           }
 
           // Health after

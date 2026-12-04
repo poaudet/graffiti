@@ -1383,9 +1383,12 @@ async function start() {
   })
 
   // --- Library refetch albums (targeted MB + cover art, no fingerprint) ---
-  app.post<{ Body: { paths: string[]; dryRun?: boolean } }>('/api/library/refetch-albums', async (req, reply) => {
-    const { paths, dryRun = false } = req.body
+  app.post<{ Body: { paths: string[]; dryRun?: boolean; minScore?: number } }>('/api/library/refetch-albums', async (req, reply) => {
+    const { paths, dryRun = false, minScore } = req.body
     if (!paths?.length) { reply.code(400); return { error: 'paths required' } }
+    if (minScore !== undefined && (!Number.isFinite(minScore) || minScore < 0 || minScore >= 100)) {
+      reply.code(400); return { error: 'minScore must be at least 0 and less than 100' }
+    }
 
     reply.hijack()
     const raw = reply.raw
@@ -1401,7 +1404,7 @@ async function start() {
 
     try {
       const config = await readConfig()
-      await refetchAlbums(paths, config, send, dryRun)
+      await refetchAlbums(paths, config, send, dryRun, minScore)
     } catch (err: unknown) {
       send({ path: '', phase: 'album', album: '', status: 'error', message: (err as Error).message })
     } finally {

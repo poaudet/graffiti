@@ -6,6 +6,7 @@ import { TAGS, TAG_BY_KEY } from '../data/tags.js'
 import { ID3_GENRES_SORTED } from '../data/id3genres.js'
 import FixDialog from '../components/FixDialog.jsx'
 import { albumsBelowFullHealth, avgHealth } from './libraryHealth.js'
+import BatchRefetchDialog from '../components/BatchRefetchDialog.jsx'
 
 const MIN_PANEL = 220
 const MAX_PANEL = 600
@@ -21,6 +22,8 @@ const LibraryTree = ({ onAddMusic }) => {
   const [loading, setLoading] = React.useState(true)
   const [scanning, setScanning] = React.useState(false)
   const [scanResult, setScanResult] = React.useState(null)
+  const [batchPaths, setBatchPaths] = React.useState(null)
+  const [batchError, setBatchError] = React.useState(null)
 
   const [open, setOpen] = React.useState({})
   const [sel, setSel] = React.useState(null)
@@ -150,6 +153,20 @@ const LibraryTree = ({ onAddMusic }) => {
     }
   }
 
+  const refetchUnhealthy = async () => {
+    setBatchError(null)
+    try {
+      const [albumResponse, trackResponse] = await Promise.all([fetch('/api/library/albums?unhealthy=1'), fetch('/api/library/tracks')])
+      if (!albumResponse.ok || !trackResponse.ok) throw new Error('Unable to load unhealthy albums')
+      const albums = (await albumResponse.json()).albums ?? []
+      const tracks = (await trackResponse.json()).tracks ?? []
+      const keys = new Set(albums.map(a => `${a.albumartist || ''}\u0000${a.album || ''}`))
+      const paths = tracks.filter(t => keys.has(`${t.albumartist || t.artist || 'Unknown Artist'}\u0000${t.album || 'Unknown Album'}`)).map(t => t.path).filter(Boolean)
+      if (paths.length) setBatchPaths([...new Set(paths)])
+      else setBatchError('No unhealthy albums found.')
+    } catch (e) { setBatchError(e.message) }
+  }
+
   const onDividerMouseDown = e => {
     e.preventDefault()
     dragging.current = true
@@ -250,6 +267,10 @@ const LibraryTree = ({ onAddMusic }) => {
             />
             Albums below 100% health
           </label>
+          <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line-soft)' }}>
+            <button className="btn sm" onClick={refetchUnhealthy}>Auto-refetch unhealthy albums</button>
+            {batchError && <div style={{ color: 'var(--pink)', fontSize: 11 }}>{batchError}</div>}
+          </div>
 
           {filterOpen && (
             <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--line-soft)" }}>
@@ -371,6 +392,7 @@ const LibraryTree = ({ onAddMusic }) => {
       </div>
 
       <StatusBar left={statusLeft} right="Click ↻ to scan · Click a cell to edit" />
+      {batchPaths && <BatchRefetchDialog paths={batchPaths} automatic onClose={() => setBatchPaths(null)} onComplete={fetchTree} />}
     </div>
   )
 }

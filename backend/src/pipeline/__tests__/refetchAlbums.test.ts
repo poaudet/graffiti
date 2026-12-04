@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { findExactReleaseCandidate, preserveMorePreciseDate, groupByAlbum } from '../refetchAlbums.js'
+import { findExactReleaseCandidate, findConfidentReleaseCandidate, preserveMorePreciseDate, groupByAlbum } from '../refetchAlbums.js'
 import type { MBReleaseCandidate } from '../musicbrainz.js'
 
 function candidate(overrides: Partial<MBReleaseCandidate> = {}): MBReleaseCandidate {
@@ -31,6 +31,15 @@ describe('album refetch candidate selection', () => {
       candidate({ title: 'Album Title (Deluxe)' }),
       candidate({ artist: 'Different Artist' }),
     ], 'Artist Name', 'Album Title'), undefined)
+  })
+
+  test('requires a unique exact match with the complete track count and score strictly above the threshold', () => {
+    const find = (candidates: MBReleaseCandidate[]) => findConfidentReleaseCandidate(candidates, 'Artist Name', 'Album Title', 10, 90)
+    assert.equal(find([candidate({ score: 90 })]), undefined)
+    assert.equal(find([candidate({ totalTracks: 11 })]), undefined)
+    assert.equal(find([candidate({ artist: 'Other' })]), undefined)
+    assert.equal(find([candidate({ id: 'a' }), candidate({ id: 'b' })]), undefined)
+    assert.equal(find([candidate({ id: 'a' }), candidate({ id: 'b', score: 95 })])?.id, 'a')
   })
 })
 
