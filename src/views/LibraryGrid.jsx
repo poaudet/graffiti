@@ -1,11 +1,12 @@
 import React from 'react'
 import { useLocation } from 'react-router-dom'
 import { TopNav, StatusBar, Pill } from '../components/shell.jsx'
-import { TAGS, CORE_FIELD_TAGS } from '../data/tags.js'
-import { ID3_GENRES_SORTED } from '../data/id3genres.js'
+import { TAGS, CORE_FIELD_TAGS, useTagSchemaVersion } from '../data/tags.js'
+import { ID3_GENRES_SORTED, useId3GenresVersion } from '../data/id3genres.js'
 import FixDialog from '../components/FixDialog.jsx'
 import UnhealthyAlbumsPanel from '../components/UnhealthyAlbumsPanel.jsx'
 import BatchRefetchDialog from '../components/BatchRefetchDialog.jsx'
+import { toast } from '../components/Toast.jsx'
 
 // Column widths for tags that need specific sizing in the grid
 const COL_WIDTHS = {
@@ -124,6 +125,8 @@ const LibraryGrid = ({ onAddMusic }) => {
   React.useEffect(() => { localStorage.setItem('gt:grid:sortDir',   sortDir) }, [sortDir])
   React.useEffect(() => { localStorage.setItem('gt:grid:pageSize',  String(pageSize)) }, [pageSize])
 
+  useTagSchemaVersion()
+  useId3GenresVersion()
   const location = useLocation()
   React.useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -143,7 +146,12 @@ const LibraryGrid = ({ onAddMusic }) => {
   const fetchTracks = () => {
     setLoading(true)
     const offset = page * pageSize
-    fetch(`/api/library/tracks?limit=${pageSize}&offset=${offset}`)
+    const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) })
+    if (sortKey) { params.set('sortKey', sortKey); params.set('sortDir', sortDir) }
+    const activeFilters = Object.fromEntries(Object.entries(filters).filter(([, v]) => v))
+    if (Object.keys(activeFilters).length) params.set('filters', JSON.stringify(activeFilters))
+    if (emptyOnly.size) params.set('empty', [...emptyOnly].join(','))
+    fetch(`/api/library/tracks?${params.toString()}`)
       .then(async r => {
         const text = await r.text()
         if (!text) throw new Error('No response from server')
@@ -158,9 +166,9 @@ const LibraryGrid = ({ onAddMusic }) => {
       .finally(() => setLoading(false))
   }
 
-  React.useEffect(() => { setPage(0); fetchTracks() }, [pageSize])
+  React.useEffect(() => { setPage(0) }, [pageSize, filters, emptyOnly])
 
-  React.useEffect(() => { fetchTracks() }, [page, sortKey, sortDir])
+  React.useEffect(() => { fetchTracks() }, [page, pageSize, sortKey, sortDir, filters, emptyOnly])
 
   React.useEffect(() => {
     const handler = () => fetchTracks()
@@ -172,17 +180,8 @@ const LibraryGrid = ({ onAddMusic }) => {
   const availableColumns = ALL_COLUMNS.filter(c => (tagSettings[c.key] ?? 'optional') !== 'ignored')
   const cols = visible.map(k => availableColumns.find(c => c.key === k)).filter(Boolean)
 
-  let rows = tracks.filter(r =>
-    Object.entries(filters).every(([k, v]) => {
-      if (!v) return true
-      return String(r[k] ?? "").toLowerCase().includes(v.toLowerCase())
-    }) &&
-    [...emptyOnly].every(k => !r[k])
-  )
-  rows = [...rows].sort((a, b) => {
-    const av = a[sortKey] ?? ""; const bv = b[sortKey] ?? ""
-    return sortDir === "asc" ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av))
-  })
+  // Filtering, sorting, and pagination are applied server-side; rows are the page.
+  const rows = tracks
 
   const rowIds = rows.map(r => r.id)
   const allSelected = rowIds.length > 0 && rowIds.every(id => selected.has(id))
@@ -273,7 +272,7 @@ const LibraryGrid = ({ onAddMusic }) => {
       setEdits({})
       fetchTracks()
     } else {
-      alert(`${failed} track(s) failed to save. Check the console for details.`)
+      toast(`${failed} track(s) failed to save. Check the console for details.`, { tone: 'error' })
       results.forEach((r) => r.status === 'rejected' && console.error(`Track write failed:`, r.reason))
     }
     setCommitting(false)
@@ -340,7 +339,7 @@ const LibraryGrid = ({ onAddMusic }) => {
             const keys = new Set(albums.map(a => `${a.albumartist || ''}\u0000${a.album || ''}`))
             const paths = tracks.filter(t => keys.has(`${t.albumartist || t.artist || ''}\u0000${t.album || 'Unknown Album'}`)).map(t => t.path).filter(Boolean)
             if (paths.length) setBatchPaths(paths)
-          } catch (e) { console.error(e); alert(e.message) }
+          } catch (e) { console.error(e); toast(e.message, { tone: 'error' }) }
         }}>↻ Refetch unhealthy</button>}
         {!unhealthyOnly && <div style={{ position: "relative" }}>
           <button className="btn sm" onClick={() => setColMenu(m => !m)}>

@@ -6,12 +6,12 @@ const STATUS_COLOR = {
   skipped: 'var(--yellow)', error: 'var(--pink)',
 }
 
-export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
+export default function BatchRefetchDialog({ paths, onClose, onComplete, automatic = false }) {
   const checkpointKey = React.useMemo(() => {
     let hash = 2166136261
     for (const char of [...paths].sort().join('\u0000')) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
-    return `gt:batch-refetch:${(hash >>> 0).toString(16)}`
-  }, [paths])
+    return `gt:batch-refetch:${automatic ? 'auto:' : ''}${(hash >>> 0).toString(16)}`
+  }, [paths, automatic])
   const [checkpoint] = React.useState(() => {
     try { return JSON.parse(localStorage.getItem(checkpointKey) || 'null') } catch { return null }
   })
@@ -19,7 +19,8 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
   const [statuses, setStatuses] = React.useState(() => checkpoint?.statuses ?? {})
   const [running, setRunning] = React.useState(false)
   const [started, setStarted] = React.useState(() => Boolean(checkpoint?.statuses && Object.keys(checkpoint.statuses).length))
-  const [dryRun, setDryRun] = React.useState(() => checkpoint ? Boolean(checkpoint.dryRun) : true)
+  const [dryRun, setDryRun] = React.useState(() => checkpoint ? Boolean(checkpoint.dryRun) : !automatic)
+  const [minScore, setMinScore] = React.useState(() => checkpoint?.minScore ?? 95)
   const [error, setError] = React.useState(null)
 
   const callbackRef = React.useRef(onComplete)
@@ -34,7 +35,7 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
       const response = await fetch('/api/library/refetch-albums', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paths: runPaths, dryRun: dryRunOverride }),
+        body: JSON.stringify({ paths: runPaths, dryRun: dryRunOverride, ...(automatic ? { minScore: Number(minScore) } : {}) }),
       })
       if (!response.ok || !response.body) throw new Error(`Refetch failed (HTTP ${response.status})`)
       for await (const event of readSSEStream(response)) {
@@ -71,9 +72,9 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
   }
 
   React.useEffect(() => {
-    const saved = { paths, statuses, dryRun, updatedAt: Date.now() }
+    const saved = { paths, statuses, dryRun, minScore, updatedAt: Date.now() }
     try { localStorage.setItem(checkpointKey, JSON.stringify(saved)) } catch { /* storage may be unavailable */ }
-  }, [checkpointKey, paths, statuses, dryRun])
+  }, [checkpointKey, paths, statuses, dryRun, minScore])
 
   React.useEffect(() => {
     if (!running && started && events.length > 0) {
@@ -124,14 +125,18 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
         <div style={{ padding: '14px 20px', borderBottom: '1.5px solid var(--line)', display: 'flex', alignItems: 'center', gap: 10, background: 'var(--bg-2)' }}>
           <span style={{ fontFamily: 'var(--f-display)', fontSize: 13 }}>BATCH REFETCH</span>
           <span style={{ flex: 1 }} />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--ink-3)' }}>
+          {!automatic && <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--ink-3)' }}>
             <input type="checkbox" checked={dryRun} disabled={started} onChange={e => setDryRun(e.target.checked)} style={{ accentColor: 'var(--green)' }} />
             Dry run
-          </label>
+          </label>}
           <button className="btn ghost" disabled={running} onClick={onClose} style={{ padding: '3px 10px', fontSize: 11 }}>✕</button>
         </div>
         <div style={{ flex: 1, overflow: 'auto', padding: '16px 20px' }}>
           {!started && <p style={{ fontSize: 12, color: 'var(--ink-3)' }}>Ready to refetch metadata and cover art for {paths.length} tracks. Albums are processed sequentially with MusicBrainz rate limiting.</p>}
+          {automatic && !started && <>
+            <label style={{ fontSize: 12 }}>MusicBrainz search score greater than <input className="field" type="number" min="0" max="99" value={minScore} onChange={e => setMinScore(e.target.value)} style={{ width: 65 }} />%</label>
+            <p style={{ fontSize: 11, color: 'var(--ink-3)' }}>Search scores are not identity confidence. Only unique exact artist/album matches with the same track count are applied; ambiguous releases are skipped.</p>
+          </>}
           {running && <p style={{ fontSize: 12, color: 'var(--ink-3)' }}>Processing… {doneCount} album results received</p>}
           {error && <div style={{ color: 'var(--pink)', fontSize: 12, marginBottom: 10 }}>{error}</div>}
           {statusEntries.map(([path, item]) => {
@@ -152,7 +157,7 @@ export default function BatchRefetchDialog({ paths, onClose, onComplete }) {
           ))}
         </div>
         <div style={{ padding: '12px 20px', borderTop: '1.5px solid var(--line)', display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-2)' }}>
-          {!started && <button className="btn primary" disabled={!paths.length} onClick={() => run(paths)}>Start refetch</button>}
+          {!started && <button className="btn primary" disabled={!paths.length || (automatic && (minScore === '' || !Number.isFinite(Number(minScore)) || Number(minScore) < 0 || Number(minScore) >= 100))} onClick={() => run(paths)}>{automatic ? 'Start automatic refetch' : 'Start refetch'}</button>}
           {!running && started && !dryRun && <button className="btn" onClick={resume}>Resume unfinished</button>}
           {!running && started && dryRun && doneCount > 0 && <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>Apply each previewed album separately.</span>}
           {running && <button className="btn ghost" disabled>Running…</button>}

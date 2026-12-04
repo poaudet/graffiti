@@ -15,14 +15,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 import { readConfig, writeConfig, Config } from './config.js'
 import { initDrivers, driverFor } from './drivers/index.js'
 import { CliTagDriver } from './drivers/CliTagDriver.js'
-import { getDb, getAllTracks, countTracks, getTracksPage, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath } from './db.js'
+import { getDb, getAllTracks, countTracks, getTracksPage, getLibraryTree, getUnhealthyAlbums, trackToApiRow, removeTracksByPaths, getTagPrefs, upsertTagPrefs, deleteTagPrefs, insertPendingSubmissions, getPendingSubmissions, hasPathInQueue, resolveSubmissions, updateSubmissionsChecked, removeStaleSubmissions, getTrackByPath, getTagSchema, getReadOnlyTagKeys, upsertTagDefinition, deleteTagDefinition, upsertTagGroup, deleteTagGroup, upsertTagVocabularyValue, deleteTagVocabularyValue } from './db.js'
 import { scanLibrary, rebuildLibrary, rescanFile } from './scanner.js'
+import { applyTrackQuery } from './trackQuery.js'
 import { generateFingerprint, generateFingerprintsBatch } from './fingerprint.js'
 import { downloadUrlToInbox, saveUploadedFile, saveUploadedZip, type IngestEvent } from './inbox-ingest.js'
 import { processFiles, hasEmbeddedArt, type ProcessEvent } from './pipeline/process.js'
 import { refetchAlbums, type RefetchEvent } from './pipeline/refetchAlbums.js'
 import { runReplayGain } from './pipeline/replaygain.js'
 import { promoteFiles } from './pipeline/promote.js'
+import { auditTags } from './pipeline/tagAudit.js'
+import { organizeLibrary, reviewLibraryPaths } from './pipeline/organizeLibrary.js'
 import { startBatchJob, waitForBatchJob, snapshotJob, listBatchJobs, getBatchJob, dismissBatchJob } from './batch.js'
 import { computeHealth } from './pipeline/health.js'
 import { lookupAcoustID, submitAcoustID, batchSubmitAcoustID, getSubmissionStatus, listAcoustIDsByMbid } from './pipeline/acoustid.js'
@@ -314,6 +317,52 @@ async function start() {
 
   // --- Tags ---
 
+  app.get('/api/tags/schema', async () => {
+    return getTagSchema(getDb())
+  })
+
+  // --- Runtime tag schema management ---
+
+  app.put<{ Body: { key: string; label: string; group: string; sortOrder?: number; coreField?: boolean; gridDefault?: boolean; readOnly?: boolean; placeholder?: string | null; multi: { vorbis: boolean; id3: boolean; mp4: boolean }; standard: { vorbis: boolean; id3: boolean; mp4: boolean }; nativeKey: { vorbis: string; id3: string; mp4: string }; notes?: string } }>('/api/tags/schema/definitions', async (req, reply) => {
+    const b = req.body
+    if (!b?.key || !b?.label || !b?.group) return reply.code(400).send({ error: 'key, label, group required' })
+    upsertTagDefinition(getDb(), { key: b.key, label: b.label, group: b.group, sortOrder: b.sortOrder, coreField: b.coreField, gridDefault: b.gridDefault, readOnly: b.readOnly, placeholder: b.placeholder ?? null, multi: b.multi, standard: b.standard, nativeKey: b.nativeKey, notes: b.notes })
+    reply.code(204).send()
+  })
+
+  app.delete<{ Body: { key: string } }>('/api/tags/schema/definitions', async (req, reply) => {
+    if (!req.body?.key) return reply.code(400).send({ error: 'key required' })
+    deleteTagDefinition(getDb(), req.body.key)
+    reply.code(204).send()
+  })
+
+  app.put<{ Body: { key: string; label: string; sortOrder?: number } }>('/api/tags/schema/groups', async (req, reply) => {
+    const b = req.body
+    if (!b?.key || !b?.label) return reply.code(400).send({ error: 'key, label required' })
+    upsertTagGroup(getDb(), { key: b.key, label: b.label, sortOrder: b.sortOrder })
+    reply.code(204).send()
+  })
+
+  app.delete<{ Body: { key: string } }>('/api/tags/schema/groups', async (req, reply) => {
+    if (!req.body?.key) return reply.code(400).send({ error: 'key required' })
+    deleteTagGroup(getDb(), req.body.key)
+    reply.code(204).send()
+  })
+
+  app.put<{ Body: { vocabKey: string; value: string } }>('/api/tags/schema/vocabularies', async (req, reply) => {
+    const b = req.body
+    if (!b?.vocabKey || !b?.value) return reply.code(400).send({ error: 'vocabKey, value required' })
+    upsertTagVocabularyValue(getDb(), b.vocabKey, b.value)
+    reply.code(204).send()
+  })
+
+  app.delete<{ Body: { vocabKey: string; value: string } }>('/api/tags/schema/vocabularies', async (req, reply) => {
+    const b = req.body
+    if (!b?.vocabKey || !b?.value) return reply.code(400).send({ error: 'vocabKey, value required' })
+    deleteTagVocabularyValue(getDb(), b.vocabKey, b.value)
+    reply.code(204).send()
+  })
+
   app.get<{ Querystring: { path: string } }>('/api/tags', async (req, reply) => {
     const { path: filePath } = req.query
     if (!filePath) return reply.code(400).send({ error: 'path required' })
@@ -330,6 +379,11 @@ async function start() {
     async (req, reply) => {
       const { path: filePath } = req.query
       if (!filePath) return reply.code(400).send({ error: 'path required' })
+      const readOnlyKeys = getReadOnlyTagKeys(getDb())
+      const blocked = Object.keys(req.body ?? {}).filter(k => readOnlyKeys.has(k))
+      if (blocked.length > 0) {
+        return reply.code(400).send({ error: 'read-only tag(s) cannot be modified: ' + blocked.join(', ') })
+      }
       const driver = driverFor(filePath)
       await driver.writeTags(filePath, req.body)
       await rescanFile(filePath, driver)
@@ -447,6 +501,9 @@ async function start() {
   app.post<{ Body: { path: string; tags: Record<string, string> } }>('/api/inbox/apply-tags', async (req, reply) => {
     const { path: filePath, tags } = req.body
     if (!filePath || !tags) { reply.code(400); return { error: 'path and tags required' } }
+    const ro = getReadOnlyTagKeys(getDb())
+    const blocked = Object.keys(tags ?? {}).filter(k => ro.has(k))
+    if (blocked.length) { reply.code(400); return { error: 'read-only tag(s) cannot be modified: ' + blocked.join(', ') } }
     try {
       const driver = driverFor(filePath)
       // Read existing tags and merge — only overwrite keys that have a non-empty value
@@ -1176,6 +1233,11 @@ async function start() {
     prefsToClear?: Array<{ path: string; tagKey: string }>
   } }>('/api/library/musicbrainz/apply-tags', async (req, reply) => {
     const { writes, prefsToSet, prefsToClear } = req.body
+    const ro = getReadOnlyTagKeys(getDb())
+    for (const w of writes ?? []) {
+      const blocked = Object.keys(w.tags ?? {}).filter(k => ro.has(k))
+      if (blocked.length) { reply.code(400); return { error: 'read-only tag(s) cannot be modified: ' + blocked.join(', ') } }
+    }
     try {
       for (const { path: filePath, tags } of writes ?? []) {
         const driver = driverFor(filePath)
@@ -1312,21 +1374,32 @@ async function start() {
     }
   })
 
-  app.get<{ Querystring: { limit?: string; offset?: string } }>('/api/library/tracks', async (req) => {
+  app.get<{ Querystring: {
+    limit?: string; offset?: string
+    sortKey?: string; sortDir?: string
+    filters?: string; empty?: string
+  } }>('/api/library/tracks', async (req) => {
     const config = await readConfig()
     const db = getDb()
-    // Pagination is opt-in: when `limit` is omitted, return all tracks (backward compatible
-    // for dashboard / batch refetch / unhealthy panel). The grid always passes `limit`.
+    // Pagination is opt-in: when `limit` is omitted, return all (filtered) tracks
+    // (backward compatible for dashboard / batch refetch / unhealthy panel).
     const limit = req.query.limit ? Math.min(Math.max(Number(req.query.limit), 0), 1000) : null
     const offset = Math.max(Number(req.query.offset ?? '0'), 0)
-    let rows, total: number
-    if (limit != null) {
-      total = countTracks(db)
-      rows = getTracksPage(db, limit, offset).map(trackToApiRow)
-    } else {
-      rows = getAllTracks(db).map(trackToApiRow)
-      total = rows.length
+    let filters: Record<string, string> = {}
+    if (req.query.filters) {
+      try { filters = JSON.parse(req.query.filters) as Record<string, string> } catch { filters = {} }
     }
+    const emptyOnly = req.query.empty
+      ? req.query.empty.split(',').map(s => s.trim()).filter(Boolean)
+      : []
+    const sortKey = req.query.sortKey || undefined
+    const sortDir = req.query.sortDir === 'desc' ? 'desc' : 'asc'
+    // Filter/sort across the full library so totals and page counts match the
+    // filtered result set rather than a single page.
+    const all = getAllTracks(db).map(trackToApiRow)
+    const { rows, total } = applyTrackQuery(all, { filters, emptyOnly, sortKey, sortDir, limit, offset })
+    void countTracks
+    void getTracksPage
     return { libraryPath: config.libraryPath, tracks: rows, total, limit, offset }
   })
 
@@ -1382,10 +1455,35 @@ async function start() {
     return { albums: [...byAlbum.values()].sort((a, b) => a.health_score - b.health_score), total: byAlbum.size }
   })
 
+  app.get('/api/library/path-review', async () => ({ results: reviewLibraryPaths(await readConfig()) }))
+  app.post<{ Body: { moves: Array<{ path: string; destination: string }> } }>('/api/library/path-review', async (req, reply) => {
+    const moves = req.body?.moves
+    if (!Array.isArray(moves) || !moves.length || moves.some(m => !m || typeof m.path !== 'string' || typeof m.destination !== 'string') ||
+        new Set(moves.map(m => m.path)).size !== moves.length) {
+      reply.code(400); return { error: 'moves must contain unique paths and reviewed destinations' }
+    }
+    return { results: await organizeLibrary(moves, await readConfig()) }
+  })
+
+  // Compare the database snapshot with the tags on disk; repair is explicit.
+  app.post<{ Body: { paths?: string[]; repair?: boolean } }>('/api/library/audit-tags', async (req, reply) => {
+    const { paths, repair = false } = req.body ?? {}
+    if (paths !== undefined && (!Array.isArray(paths) || paths.some(p => typeof p !== 'string'))) {
+      reply.code(400); return { error: 'paths must be an array of strings' }
+    }
+    if (repair && !paths?.length) {
+      reply.code(400); return { error: 'paths required for repair' }
+    }
+    return { results: await auditTags(paths ? [...new Set(paths)] : undefined, repair) }
+  })
+
   // --- Library refetch albums (targeted MB + cover art, no fingerprint) ---
-  app.post<{ Body: { paths: string[]; dryRun?: boolean } }>('/api/library/refetch-albums', async (req, reply) => {
-    const { paths, dryRun = false } = req.body
+  app.post<{ Body: { paths: string[]; dryRun?: boolean; minScore?: number } }>('/api/library/refetch-albums', async (req, reply) => {
+    const { paths, dryRun = false, minScore } = req.body
     if (!paths?.length) { reply.code(400); return { error: 'paths required' } }
+    if (minScore !== undefined && (!Number.isFinite(minScore) || minScore < 0 || minScore >= 100)) {
+      reply.code(400); return { error: 'minScore must be at least 0 and less than 100' }
+    }
 
     reply.hijack()
     const raw = reply.raw
@@ -1401,7 +1499,7 @@ async function start() {
 
     try {
       const config = await readConfig()
-      await refetchAlbums(paths, config, send, dryRun)
+      await refetchAlbums(paths, config, send, dryRun, minScore)
     } catch (err: unknown) {
       send({ path: '', phase: 'album', album: '', status: 'error', message: (err as Error).message })
     } finally {
@@ -1562,8 +1660,14 @@ async function start() {
 
     const deleted: string[] = []
     const errors: Array<{ path: string; error: string }> = []
+    const allowedRoots = [config.libraryPath, config.inboxPath, config.backupPath].filter(Boolean).map(r => path.resolve(r as string))
 
     for (const filePath of filePaths) {
+      const resolved = path.resolve(filePath)
+      if (!allowedRoots.some(root => resolved === root || resolved.startsWith(root + path.sep))) {
+        errors.push({ path: filePath, error: 'path outside configured roots' })
+        continue
+      }
       try {
         await fs.unlink(filePath)
         deleted.push(filePath)

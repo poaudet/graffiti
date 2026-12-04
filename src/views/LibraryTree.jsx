@@ -2,10 +2,13 @@ import React from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { TopNav, StatusBar, Pill } from '../components/shell.jsx'
 import { useIsMobile } from '../hooks/useBreakpoint.js'
-import { TAGS, TAG_BY_KEY } from '../data/tags.js'
-import { ID3_GENRES_SORTED } from '../data/id3genres.js'
+import { TAGS, TAG_BY_KEY, useTagSchemaVersion } from '../data/tags.js'
+import { ID3_GENRES_SORTED, useId3GenresVersion } from '../data/id3genres.js'
 import FixDialog from '../components/FixDialog.jsx'
 import { albumsBelowFullHealth, avgHealth } from './libraryHealth.js'
+import BatchRefetchDialog from '../components/BatchRefetchDialog.jsx'
+import TagAuditDialog from '../components/TagAuditDialog.jsx'
+import PathReviewDialog from '../components/PathReviewDialog.jsx'
 
 const MIN_PANEL = 220
 const MAX_PANEL = 600
@@ -15,12 +18,18 @@ const LS_PANEL_KEY = 'gt-library-panel-width'
 
 const LibraryTree = ({ onAddMusic }) => {
   const location = useLocation()
+  useTagSchemaVersion()
+  useId3GenresVersion()
   const navigate = useNavigate()
   const isMobile = useIsMobile()
   const [library, setLibrary] = React.useState([])
   const [loading, setLoading] = React.useState(true)
   const [scanning, setScanning] = React.useState(false)
   const [scanResult, setScanResult] = React.useState(null)
+  const [batchPaths, setBatchPaths] = React.useState(null)
+  const [batchError, setBatchError] = React.useState(null)
+  const [tagAuditOpen, setTagAuditOpen] = React.useState(false)
+  const [pathReviewOpen, setPathReviewOpen] = React.useState(false)
 
   const [open, setOpen] = React.useState({})
   const [sel, setSel] = React.useState(null)
@@ -150,6 +159,20 @@ const LibraryTree = ({ onAddMusic }) => {
     }
   }
 
+  const refetchUnhealthy = async () => {
+    setBatchError(null)
+    try {
+      const [albumResponse, trackResponse] = await Promise.all([fetch('/api/library/albums?unhealthy=1'), fetch('/api/library/tracks')])
+      if (!albumResponse.ok || !trackResponse.ok) throw new Error('Unable to load unhealthy albums')
+      const albums = (await albumResponse.json()).albums ?? []
+      const tracks = (await trackResponse.json()).tracks ?? []
+      const keys = new Set(albums.map(a => `${a.albumartist || ''}\u0000${a.album || ''}`))
+      const paths = tracks.filter(t => keys.has(`${t.albumartist || t.artist || 'Unknown Artist'}\u0000${t.album || 'Unknown Album'}`)).map(t => t.path).filter(Boolean)
+      if (paths.length) setBatchPaths([...new Set(paths)])
+      else setBatchError('No unhealthy albums found.')
+    } catch (e) { setBatchError(e.message) }
+  }
+
   const onDividerMouseDown = e => {
     e.preventDefault()
     dragging.current = true
@@ -250,6 +273,12 @@ const LibraryTree = ({ onAddMusic }) => {
             />
             Albums below 100% health
           </label>
+          <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line-soft)' }}>
+            <button className="btn sm" onClick={refetchUnhealthy}>Auto-refetch unhealthy albums</button>
+            <button className="btn sm" onClick={() => setTagAuditOpen(true)}>Audit file tags</button>
+            <button className="btn sm" onClick={() => setPathReviewOpen(true)}>Review file paths</button>
+            {batchError && <div style={{ color: 'var(--pink)', fontSize: 11 }}>{batchError}</div>}
+          </div>
 
           {filterOpen && (
             <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--line-soft)" }}>
@@ -371,6 +400,9 @@ const LibraryTree = ({ onAddMusic }) => {
       </div>
 
       <StatusBar left={statusLeft} right="Click ↻ to scan · Click a cell to edit" />
+      {batchPaths && <BatchRefetchDialog paths={batchPaths} automatic onClose={() => setBatchPaths(null)} onComplete={fetchTree} />}
+      {tagAuditOpen && <TagAuditDialog onClose={() => setTagAuditOpen(false)} onComplete={fetchTree} />}
+      {pathReviewOpen && <PathReviewDialog onClose={() => setPathReviewOpen(false)} onComplete={fetchTree} />}
     </div>
   )
 }
