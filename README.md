@@ -40,6 +40,8 @@ The dashboard gives you library health at a glance — incomplete metadata, susp
 
 The Docker image bundles everything it needs (`ffmpeg`/`ffprobe`, `fpcalc`, `metaflac`, `vorbiscomment`, `AtomicParsley`, `rsgain`; MP3 tags are written in Node). Nothing has to be installed on the host. Only when running outside Docker do you need those tools on your `$PATH` (or set their paths under Settings → Backend Tools).
 
+For M4A writes outside Docker, use AtomicParsley 20240608 or newer. Older versions can crash or corrupt files when writing long reverse-DNS tags such as MusicBrainz IDs; back up affected files before retrying.
+
 ---
 
 ## Quick start
@@ -104,7 +106,7 @@ The **Library** tab offers two views:
 Click any album to see its tags, health status, and available actions. Selecting an artist or album edits tags in bulk.
 The health filter shows albums whose rounded average track health is below 100%; albums without a health score are excluded. Artist counts and bulk edits still cover the whole artist.
 
-**Auto-refetch unhealthy albums** processes albums with at least one track below 100% health. It applies album metadata and cover art only when a unique exact artist/album match has the same track count and a MusicBrainz search score strictly above the chosen threshold. Search scores are not identity confidence; ambiguous or incomplete albums are skipped. Existing per-tag local preferences are respected.
+**Auto-refetch unhealthy albums** processes albums with at least one track below 100% health. It applies album metadata and cover art only when a unique exact artist/album match has the same track count and a MusicBrainz search score strictly above the chosen threshold. This search score differs from the track/fingerprint match shown in manual search and is not identity confidence. Ambiguous or incomplete albums are skipped with a reason; use **Start new run** to retry them with a different threshold. Existing per-tag local preferences are respected.
 
 **Audit file tags** compares each file against the database without writing. Review discrepancies and errors before choosing **Repair differing files**, which writes the stored values and verifies them.
 

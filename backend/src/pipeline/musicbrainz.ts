@@ -41,6 +41,12 @@ export interface MBReleaseCandidate {
   disambiguation: string | null
 }
 
+export function formatArtistCredit(credits: Array<{ name?: string; joinphrase?: string; artist?: { name?: string } } | string>): string {
+  return credits.map(credit => typeof credit === 'string'
+    ? credit
+    : (credit.name ?? credit.artist?.name ?? '') + (credit.joinphrase ?? '')).join('')
+}
+
 export async function lookupReleasesText(
   artist: string,
   album: string,
@@ -79,7 +85,7 @@ export async function lookupReleasesText(
     return {
       id:             rel.id as string,
       title:          (rel.title ?? '') as string,
-      artist:         ac.map(x => typeof x === 'string' ? x : x.artist?.name ?? '').join(''),
+      artist:         formatArtistCredit(ac),
       date:           (rel.date ?? '') as string,
       country:        (rel.country ?? null) as string | null,
       status:         (rel.status ?? '') as string,

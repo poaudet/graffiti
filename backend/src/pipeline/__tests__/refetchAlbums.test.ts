@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { findExactReleaseCandidate, findConfidentReleaseCandidate, preserveMorePreciseDate, groupByAlbum } from '../refetchAlbums.js'
+import { findExactReleaseCandidate, findConfidentReleaseCandidate, explainReleaseRejection, preserveMorePreciseDate, groupByAlbum } from '../refetchAlbums.js'
 import type { MBReleaseCandidate } from '../musicbrainz.js'
 
 function candidate(overrides: Partial<MBReleaseCandidate> = {}): MBReleaseCandidate {
@@ -40,6 +40,15 @@ describe('album refetch candidate selection', () => {
     assert.equal(find([candidate({ artist: 'Other' })]), undefined)
     assert.equal(find([candidate({ id: 'a' }), candidate({ id: 'b' })]), undefined)
     assert.equal(find([candidate({ id: 'a' }), candidate({ id: 'b', score: 95 })])?.id, 'a')
+  })
+
+  test('explains which automatic matching safeguard rejected the results', () => {
+    const explain = (candidates: MBReleaseCandidate[]) => explainReleaseRejection(candidates, 'Artist Name', 'Album Title', 10, 95)
+    assert.match(explain([]), /No MusicBrainz search results/)
+    assert.match(explain([candidate({ score: 95 })]), /above 95%/)
+    assert.match(explain([candidate({ artist: 'Other' })]), /exact artist and album/)
+    assert.match(explain([candidate({ totalTracks: 11 })]), /10 tracks/)
+    assert.match(explain([candidate({ id: 'a' }), candidate({ id: 'b' })]), /Multiple matching releases/)
   })
 })
 

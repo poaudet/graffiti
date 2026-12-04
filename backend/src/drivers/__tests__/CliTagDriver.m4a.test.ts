@@ -48,4 +48,22 @@ test('M4A tags round-trip and partial updates preserve totals and identifiers', 
   assert.equal(tags.tracktotal, '10')
   assert.equal(tags.musicbrainz_recordingid, 'new-id')
   assert.equal(tags.musicbrainz_releaseid, 'release-id')
+
+  await driver.writeTags(file, {
+    album: 'Room Service',
+    albumartist: 'Bryan Adams',
+    date: '2004-09-10',
+    label: 'Badams Music Limited',
+    musicbrainz_releaseid: 'b9d27306-25c6-4517-8020-d489bbc80895',
+    musicbrainz_releasegroupid: '7bc30a72-6243-306a-92f5-20f2aa07e9a4',
+  })
+  tags = await driver.readTags(file)
+  assert.equal(tags.album, 'Room Service')
+  assert.equal(tags.albumartist, 'Bryan Adams')
+  assert.equal(tags.date, '2004-09-10')
+  assert.equal(tags.label, 'Badams Music Limited')
+  assert.equal(tags.musicbrainz_releaseid, 'b9d27306-25c6-4517-8020-d489bbc80895')
+  assert.equal(tags.musicbrainz_releasegroupid, '7bc30a72-6243-306a-92f5-20f2aa07e9a4')
+  assert.equal(tags.musicbrainz_recordingid, 'new-id')
+  assert.equal(tags.tracktotal, '10')
 })

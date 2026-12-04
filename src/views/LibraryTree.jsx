@@ -1192,7 +1192,7 @@ const MBReleaseTable = ({ releases, selectedId, onSelect, totalPaths }) => (
           <th style={{ padding: '8px 8px', textAlign: 'left' }}>Format</th>
           <th style={{ padding: '8px 8px', textAlign: 'left' }}>Status</th>
           <th style={{ padding: '8px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>Tracks</th>
-          <th style={{ padding: '8px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>Match</th>
+          <th title="Based on track count and fingerprint matches, not the MusicBrainz search score used by automatic refetch" style={{ padding: '8px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>Track / fingerprint</th>
         </tr>
       </thead>
       <tbody>
