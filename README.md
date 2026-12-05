@@ -110,7 +110,7 @@ The health filter shows albums whose rounded average track health is below 100%;
 
 **Audit file tags** compares each file against the database without writing. Review discrepancies and errors before choosing **Repair differing files**, which writes the stored values and verifies them.
 
-**Review file paths** lists indexed files that do not match the current path template, using database tags and the same path rules as inbox promotion. The track number padding setting applies to both; an embedded total (such as `3/11`) is omitted from the path. Select files to move after reviewing their destinations. Existing files are never overwritten; refresh the list if tags or settings change.
+**Review file paths** lists indexed files that do not match the current path template, using database tags and the same path rules as inbox promotion. Slashes in tag values become `+` rather than directory separators; slashes in the template separate directories. The track number padding setting applies to both; an embedded total (such as `3/11`) is omitted from the path. When lowercase extensions are disabled, the existing extension case is preserved. Select files to move after reviewing their destinations. Existing files are never overwritten; refresh the list if tags or settings change.
 
 ### Library health
 

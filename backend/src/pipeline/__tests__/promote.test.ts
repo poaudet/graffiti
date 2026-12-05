@@ -19,3 +19,16 @@ test('library destinations honor track number padding and embedded totals', asyn
   }
   assert.equal(libraryDestination('song.flac', { tracknumber: ['3/11'], title: 'Song' }, { ...config, padTrackNumber: false }), '/music/3 - Song.flac')
 })
+
+test('library destinations keep tag slashes inside path components and preserve extension case when requested', async () => {
+  const config = {
+    ...await readConfig(), libraryPath: '/music',
+    pathTemplate: '%artist%/%tracknumber% - %title%.%extension%',
+    lowercaseExtension: false, padTrackNumber: true,
+  }
+  const tags = { artist: 'AC/DC', tracknumber: '2/11', title: 'Citizen/Soldier' }
+  assert.equal(libraryDestination('song.flac', tags, config), '/music/AC+DC/02 - Citizen+Soldier.flac')
+  assert.equal(libraryDestination('song.FLAC', tags, config), '/music/AC+DC/02 - Citizen+Soldier.FLAC')
+  assert.equal(libraryDestination('song.FLAC', tags, { ...config, lowercaseExtension: true }), '/music/AC+DC/02 - Citizen+Soldier.flac')
+  assert.equal(libraryDestination('song.flac', { ...tags, title: '../%artist%\\test' }, config), '/music/AC+DC/02 - ..+%artist%_test.flac')
+})

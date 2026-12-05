@@ -12,14 +12,15 @@ function applyTemplate(template: string, tags: Record<string, string | string[]>
     const s = Array.isArray(v) ? (v[0] ?? '') : (v ?? '')
     return String(s).trim()
   }
-  return template
-    .replace(/%extension%/g, ext)
-    .replace(/%date%/g, () => extractYear(get('date')) || 'Unknown')
-    .replace(/%tracknumber%/g, () => {
+  return template.replace(/%(\w+)%/g, (_, key: string) => {
+    if (key === 'extension') return ext
+    if (key === 'date') return extractYear(get('date')) || 'Unknown'
+    if (key === 'tracknumber') {
       const number = get('tracknumber').split('/')[0].trim()
       return (padTrackNumber && /^\d+$/.test(number) ? number.padStart(2, '0') : number) || 'Unknown'
-    })
-    .replace(/%(\w+)%/g, (_, key) => get(key) || 'Unknown')
+    }
+    return get(key) || 'Unknown'
+  })
 }
 
 export function extractYear(value: string): string {
@@ -31,13 +32,14 @@ export function extractYear(value: string): string {
 }
 
 function sanitizePart(part: string): string {
-  return part.replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^\.+|\.+$/g, '').trim() || '_'
+  return part.replace(/\//g, '+').replace(/[<>:"\\|?*\x00-\x1f]/g, '_').replace(/^\.+|\.+$/g, '').trim() || '_'
 }
 
 export function libraryDestination(filePath: string, tags: Record<string, string | string[]>, config: Config): string {
-  const ext = path.extname(filePath).slice(1).toLowerCase()
-  const relPath = applyTemplate(config.pathTemplate, tags, config.lowercaseExtension ? ext : ext.toUpperCase(), config.padTrackNumber)
-  return path.join(config.libraryPath, ...relPath.split('/').map(sanitizePart))
+  const ext = path.extname(filePath).slice(1)
+  return path.join(config.libraryPath, ...config.pathTemplate.split('/').map(part =>
+    sanitizePart(applyTemplate(part, tags, config.lowercaseExtension ? ext.toLowerCase() : ext, config.padTrackNumber)),
+  ))
 }
 
 export async function promoteFiles(
