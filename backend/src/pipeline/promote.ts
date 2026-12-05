@@ -6,7 +6,7 @@ import { getDb, removeTracksByPaths } from '../db.js'
 import { rescanFile } from '../scanner.js'
 import { fixOwnership } from '../privileges.js'
 
-function applyTemplate(template: string, tags: Record<string, string | string[]>, ext: string): string {
+function applyTemplate(template: string, tags: Record<string, string | string[]>, ext: string, padTrackNumber: boolean): string {
   const get = (k: string) => {
     const v = tags[k]
     const s = Array.isArray(v) ? (v[0] ?? '') : (v ?? '')
@@ -15,6 +15,10 @@ function applyTemplate(template: string, tags: Record<string, string | string[]>
   return template
     .replace(/%extension%/g, ext)
     .replace(/%date%/g, () => extractYear(get('date')) || 'Unknown')
+    .replace(/%tracknumber%/g, () => {
+      const number = get('tracknumber').split('/')[0].trim()
+      return (padTrackNumber && /^\d+$/.test(number) ? number.padStart(2, '0') : number) || 'Unknown'
+    })
     .replace(/%(\w+)%/g, (_, key) => get(key) || 'Unknown')
 }
 
@@ -32,7 +36,7 @@ function sanitizePart(part: string): string {
 
 export function libraryDestination(filePath: string, tags: Record<string, string | string[]>, config: Config): string {
   const ext = path.extname(filePath).slice(1).toLowerCase()
-  const relPath = applyTemplate(config.pathTemplate, tags, config.lowercaseExtension ? ext : ext.toUpperCase())
+  const relPath = applyTemplate(config.pathTemplate, tags, config.lowercaseExtension ? ext : ext.toUpperCase(), config.padTrackNumber)
   return path.join(config.libraryPath, ...relPath.split('/').map(sanitizePart))
 }
 

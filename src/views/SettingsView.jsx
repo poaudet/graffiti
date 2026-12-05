@@ -373,7 +373,7 @@ const SettingsView = ({ onAddMusic }) => {
   )
 
   const examplePath = placeholders.reduce(
-    (s, p) => s.replaceAll(p, EXAMPLE_VALUES[p] ?? p.slice(1, -1)),
+    (s, p) => s.replaceAll(p, p === "%tracknumber%" && !config.padTrackNumber ? "3" : (EXAMPLE_VALUES[p] ?? p.slice(1, -1))),
     config.pathTemplate
   )
 
