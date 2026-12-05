@@ -75,10 +75,13 @@ export async function organizeLibrary(moves: Array<{ path: string; destination: 
       const realSource = await fs.realpath(file)
       if (!isWithin(realRoot, realSource) || !(await fs.lstat(file)).isFile()) throw new Error('Source is not a regular file inside the library')
       await ensureSafeDirectory(root, path.dirname(destination))
+      const hardLinkUnsupportedCodes = new Set(['EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOSYS'])
+      
       try {
         await fs.link(file, destination)
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+        const code = (error as NodeJS.ErrnoException).code
+        if (!code || !hardLinkUnsupportedCodes.has(code)) throw error
         await fs.copyFile(file, destination, constants.COPYFILE_EXCL)
       }
       try {
