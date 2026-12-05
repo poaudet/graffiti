@@ -59,4 +59,18 @@ test('path review moves only approved destinations without overwriting and prese
   const rejected = await organizeLibrary([{ path: d, destination: linked.destination! }], config)
   assert.match(rejected[0].error!, /symlink or non-directory/)
   assert.equal(await readFile(d, 'utf8'), 'contents d.flac')
+
+  const unpadded = await add('3 - Track.flac', 'Track')
+  const padded = await add('03 - Other.flac', 'Other')
+  db.prepare('UPDATE tracks SET tags_json = ? WHERE path = ?').run(JSON.stringify({ tracknumber: '3/11', title: 'Track' }), unpadded)
+  db.prepare('UPDATE tracks SET tags_json = ? WHERE path = ?').run(JSON.stringify({ tracknumber: '3', title: 'Other' }), padded)
+  const numberedConfig = { ...config, pathTemplate: '%tracknumber% - %title%.%extension%', padTrackNumber: true }
+  const numberedReviews = reviewLibraryPaths(numberedConfig)
+  const numbered = numberedReviews.find(r => r.path === unpadded)!
+  assert.equal(numbered.destination, join(root, '03 - Track.flac'))
+  assert.equal(numberedReviews.some(r => r.path === padded), false)
+  assert.equal((await organizeLibrary([{ path: unpadded, destination: numbered.destination! }], numberedConfig))[0].destination, numbered.destination)
+  assert.equal(reviewLibraryPaths(numberedConfig).some(r => r.path === numbered.destination), false)
+  const unpaddedReviews = reviewLibraryPaths({ ...numberedConfig, padTrackNumber: false })
+  assert.equal(unpaddedReviews.find(r => r.path === padded)?.destination, join(root, '3 - Other.flac'))
 })
