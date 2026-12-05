@@ -112,6 +112,15 @@ The health filter shows albums whose rounded average track health is below 100%;
 
 **Review file paths** lists indexed files that do not match the current path template, using database tags and the same path rules as inbox promotion. Slashes in tag values become `+` rather than directory separators; slashes in the template separate directories. The track number padding setting applies to both; an embedded total (such as `3/11`) is omitted from the path. When lowercase extensions are disabled, the existing extension case is preserved. Select files to move after reviewing their destinations. Existing files are never overwritten; refresh the list if tags or settings change.
 
+For large libraries, run the path review directly in the container instead of sending the full list through the browser:
+
+```bash
+docker compose exec --user 1000:1000 graffiti node dist/organize-library-cli.js --dry-run
+docker compose exec --user 1000:1000 graffiti node dist/organize-library-cli.js --apply
+```
+
+The dry run lists proposed moves and totals without changing files or the database. It estimates destinations from indexed tags, but does not check whether moves will succeed (for example, if a destination already exists). Apply processes all indexed tracks in bounded pages, reports individual errors, and never overwrites existing files. Both commands exit nonzero on errors. Avoid scans, tag edits, and other library operations while applying, and back up your library and database first. The example uses the Compose defaults for `PUID` and `PGID`; adjust `--user` to match your app's user. Outside Docker, build the backend with `npm --prefix backend run build`, then run `node backend/dist/organize-library-cli.js --dry-run` or `--apply` as the app's user with the same `GT_CONFIG_DIR`, `GT_DATA_DIR`, and library paths.
+
 ### Library health
 
 The **Dashboard** surfaces albums with incomplete or inconsistent metadata. Each flagged item shows what's wrong and offers a quick-fix action. **Fix all** runs the fix flow across every flagged album in one batch. More serious issues link through to the full review flow.

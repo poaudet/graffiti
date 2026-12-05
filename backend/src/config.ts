@@ -117,11 +117,12 @@ function configPath(): string {
   return path.join(dir, 'config.json')
 }
 
-export async function readConfig(): Promise<Config> {
+export async function readConfig(options: { strict?: boolean } = {}): Promise<Config> {
   try {
     const raw = await fs.readFile(configPath(), 'utf-8')
     return { ...DEFAULTS, ...JSON.parse(raw) }
-  } catch {
+  } catch (error) {
+    if (options.strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return { ...DEFAULTS }
   }
 }

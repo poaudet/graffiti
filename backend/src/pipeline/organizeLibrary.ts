@@ -1,6 +1,7 @@
 import fs from 'fs/promises'
 import { constants } from 'fs'
 import path from 'path'
+import type Database from 'better-sqlite3'
 import type { Config } from '../config.js'
 import { getAllTracks, getDb, getTrackByPath } from '../db.js'
 import { libraryDestination } from './promote.js'
@@ -28,15 +29,21 @@ function destinationFor(file: string, tagsJson: string, config: Config): string 
   return destination
 }
 
+export function reviewLibraryPath(row: { path: string; tags_json: string }, config: Config): PathReview | null {
+  if (!config.libraryPath) throw new Error('libraryPath not configured')
+  try {
+    const destination = destinationFor(row.path, row.tags_json, config)
+    return path.resolve(row.path) === destination ? null : { path: row.path, destination }
+  } catch (error) {
+    return { path: row.path, error: (error as Error).message }
+  }
+}
+
 export function reviewLibraryPaths(config: Config): PathReview[] {
   if (!config.libraryPath) throw new Error('libraryPath not configured')
-  return getAllTracks(getDb()).flatMap<PathReview>(row => {
-    try {
-      const destination = destinationFor(row.path, row.tags_json, config)
-      return path.resolve(row.path) === destination ? [] : [{ path: row.path, destination }]
-    } catch (error) {
-      return [{ path: row.path, error: (error as Error).message }]
-    }
+  return getAllTracks(getDb()).flatMap(row => {
+    const review = reviewLibraryPath(row, config)
+    return review ? [review] : []
   })
 }
 
@@ -52,9 +59,8 @@ async function ensureSafeDirectory(root: string, dir: string): Promise<void> {
   }
 }
 
-export async function organizeLibrary(moves: Array<{ path: string; destination: string }>, config: Config): Promise<PathReview[]> {
+export async function organizeLibrary(moves: Array<{ path: string; destination: string }>, config: Config, db: Database.Database = getDb()): Promise<PathReview[]> {
   if (!config.libraryPath) throw new Error('libraryPath not configured')
-  const db = getDb()
   const root = path.resolve(config.libraryPath)
   const results: PathReview[] = []
   for (const move of moves) {

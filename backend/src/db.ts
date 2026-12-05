@@ -3,10 +3,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-function dbPath(): string {
+export function dbPath(): string {
   const dir = process.env.GT_DATA_DIR
     ?? path.join(os.homedir(), '.local', 'share', 'graffiti-tagger')
-  fs.mkdirSync(dir, { recursive: true })
   return path.join(dir, 'library.db')
 }
 
@@ -14,6 +13,7 @@ let _db: Database.Database | null = null
 
 export function getDb(): Database.Database {
   if (!_db) {
+    fs.mkdirSync(path.dirname(dbPath()), { recursive: true })
     _db = new Database(dbPath())
     _db.pragma('journal_mode = WAL')
     _db.pragma('foreign_keys = ON')
