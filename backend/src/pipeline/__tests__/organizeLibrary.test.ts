@@ -73,4 +73,20 @@ test('path review moves only approved destinations without overwriting and prese
   assert.equal(reviewLibraryPaths(numberedConfig).some(r => r.path === numbered.destination), false)
   const unpaddedReviews = reviewLibraryPaths({ ...numberedConfig, padTrackNumber: false })
   assert.equal(unpaddedReviews.find(r => r.path === padded)?.destination, join(root, '3 - Other.flac'))
+
+  const slash = await add('02 - Citizen+Soldier.flac', 'Citizen/Soldier')
+  const unchanged = await add('04 - Let Me Be Myself.flac', 'Let Me Be Myself')
+  const apostrophe = await add('03 - It’s Not My Time.flac', "It's Not My Time")
+  for (const [file, number, title] of [
+    [slash, '2', 'Citizen/Soldier'],
+    [unchanged, '4', 'Let Me Be Myself'],
+    [apostrophe, '3', "It's Not My Time"],
+  ]) db.prepare('UPDATE tracks SET tags_json = ? WHERE path = ?').run(JSON.stringify({ tracknumber: number, title }), file)
+  const casePreservingConfig = { ...numberedConfig, lowercaseExtension: false }
+  const finalReviews = reviewLibraryPaths(casePreservingConfig)
+  assert.equal(finalReviews.some(r => r.path === slash || r.path === unchanged), false)
+  const apostropheReview = finalReviews.find(r => r.path === apostrophe)!
+  assert.equal(apostropheReview.destination, join(root, "03 - It's Not My Time.flac"))
+  assert.equal((await organizeLibrary([{ path: apostrophe, destination: apostropheReview.destination! }], casePreservingConfig))[0].destination, apostropheReview.destination)
+  assert.equal(reviewLibraryPaths(casePreservingConfig).some(r => r.path === apostropheReview.destination), false)
 })

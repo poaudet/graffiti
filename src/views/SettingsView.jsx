@@ -514,7 +514,7 @@ const SettingsView = ({ onAddMusic }) => {
               <SettingRow label="Sanitize illegal characters" hint="Replace : / \\ ? * etc. with safe equivalents." style={{ marginTop: 22 }}>
                 <Toggle on={config.sanitizeChars} onChange={set("sanitizeChars")} />
               </SettingRow>
-              <SettingRow label="Lowercase extension" hint="e.g. .FLAC → .flac">
+              <SettingRow label="Lowercase extension" hint="e.g. .FLAC → .flac; when off, preserves the existing case.">
                 <Toggle on={config.lowercaseExtension} onChange={set("lowercaseExtension")} />
               </SettingRow>
               <SettingRow label="Pad track number to 2 digits" hint="03 instead of 3">
