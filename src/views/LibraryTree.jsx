@@ -28,6 +28,7 @@ const LibraryTree = ({ onAddMusic }) => {
   const [scanResult, setScanResult] = React.useState(null)
   const [batchPaths, setBatchPaths] = React.useState(null)
   const [batchError, setBatchError] = React.useState(null)
+  const [rg, setRg] = React.useState(null)
   const [tagAuditOpen, setTagAuditOpen] = React.useState(false)
   const [pathReviewOpen, setPathReviewOpen] = React.useState(false)
 
@@ -173,6 +174,33 @@ const LibraryTree = ({ onAddMusic }) => {
     } catch (e) { setBatchError(e.message) }
   }
 
+  const startReplayGain = async scope => {
+    setBatchError(null)
+    try {
+      const r = await fetch('/api/library/replaygain/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope }),
+      })
+      const data = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(data.error || 'Unable to start ReplayGain')
+      if (!data.total) { setBatchError('No tracks need ReplayGain.'); return }
+      setRg({ running: true, total: data.total, done: 0, failed: 0, errors: [] })
+    } catch (e) { setBatchError(e.message) }
+  }
+
+  React.useEffect(() => {
+    if (!rg?.running) return
+    const id = setInterval(async () => {
+      try {
+        const s = await (await fetch('/api/library/replaygain/batch')).json()
+        setRg(s)
+        if (!s.running) fetchTree()
+      } catch { /* retry on next tick */ }
+    }, 2000)
+    return () => clearInterval(id)
+  }, [rg?.running])
+
   const onDividerMouseDown = e => {
     e.preventDefault()
     dragging.current = true
@@ -275,6 +303,11 @@ const LibraryTree = ({ onAddMusic }) => {
           </label>
           <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line-soft)' }}>
             <button className="btn sm" onClick={refetchUnhealthy}>Auto-refetch unhealthy albums</button>
+            <button className="btn sm" disabled={rg?.running} onClick={() => startReplayGain('missing')}>ReplayGain: missing</button>
+            <button className="btn sm" disabled={rg?.running} onClick={() => { if (window.confirm('Re-scan ReplayGain for the entire library? This can take a long time.')) startReplayGain('all') }}>ReplayGain: all</button>
+            {rg && <div style={{ fontSize: 11, color: rg.failed ? 'var(--pink)' : 'var(--ink-3)' }} title={rg.errors?.join('\n')}>
+              ReplayGain {rg.running ? 'running' : 'done'}: {rg.done}/{rg.total}{rg.failed ? ` · ${rg.failed} failed` : ''}
+            </div>}
             <button className="btn sm" onClick={() => setTagAuditOpen(true)}>Audit file tags</button>
             <button className="btn sm" onClick={() => setPathReviewOpen(true)}>Review file paths</button>
             {batchError && <div style={{ color: 'var(--pink)', fontSize: 11 }}>{batchError}</div>}
