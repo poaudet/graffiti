@@ -40,6 +40,7 @@ const PORT = Number(process.env.PORT ?? 3001)
 const ART_BODY_LIMIT = 20 * 1024 * 1024 // 20 MB for base64-encoded image uploads
 
 type RebuildResult = { added: number; skipped: number; durationMs: number } | { error: string }
+let rgBatchStatus = { running: false, total: 0, done: 0, failed: 0, errors: [] as string[] }
 let rebuildStatus: { running: boolean; result: RebuildResult | null } = { running: false, result: null }
 
 async function start() {
@@ -575,6 +576,44 @@ async function start() {
       reply.code(500)
       return { error: (err as Error).message }
     }
+  })
+
+  app.get('/api/library/replaygain/batch', async () => rgBatchStatus)
+
+  // Background ReplayGain scan for the whole library, or only tracks missing the tag
+  app.post<{ Body: { scope?: 'missing' | 'all' } }>('/api/library/replaygain/batch', async (req, reply) => {
+    if (rgBatchStatus.running) { reply.code(409); return { error: 'ReplayGain batch already running' } }
+    const scope = req.body?.scope === 'all' ? 'all' : 'missing'
+    const config = await readConfig()
+    const rows = getDb().prepare('SELECT path, tags_json FROM tracks').all() as { path: string; tags_json: string }[]
+    const byDir = new Map<string, string[]>()
+    for (const r of rows) {
+      if (scope === 'missing') {
+        const tags = JSON.parse(r.tags_json || '{}') as Record<string, unknown>
+        if (tags.replaygain_track_gain != null && tags.replaygain_track_gain !== '') continue
+      }
+      const dir = path.dirname(r.path)
+      if (!byDir.has(dir)) byDir.set(dir, [])
+      byDir.get(dir)!.push(r.path)
+    }
+    const total = [...byDir.values()].reduce((n, g) => n + g.length, 0)
+    rgBatchStatus = { running: total > 0, total, done: 0, failed: 0, errors: [] }
+    if (total === 0) return { ok: true, total }
+    void (async () => {
+      for (const group of byDir.values()) {
+        try {
+          await runReplayGain(group, config.bins.rsgain, config.replaygainStandard)
+          const driver = driverFor(group[0])
+          await Promise.all(group.map(p => rescanFile(p, driver)))
+          rgBatchStatus.done += group.length
+        } catch (err: unknown) {
+          rgBatchStatus.failed += group.length
+          if (rgBatchStatus.errors.length < 20) rgBatchStatus.errors.push(`${path.dirname(group[0])}: ${(err as Error).message}`)
+        }
+      }
+      rgBatchStatus.running = false
+    })()
+    return { ok: true, total }
   })
 
   // Identify library tracks: fingerprint → AcoustID → MusicBrainz → write tags → rescan

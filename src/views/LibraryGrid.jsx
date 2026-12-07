@@ -110,6 +110,7 @@ const LibraryGrid = ({ onAddMusic }) => {
   const [fixState, setFixState] = React.useState(null)
   const [unhealthyOnly, setUnhealthyOnly] = React.useState(false)
   const [batchPaths, setBatchPaths] = React.useState(null)
+  const [rgRunning, setRgRunning] = React.useState(false)
   const [tagSettings, setTagSettings] = React.useState({})
   const dragState = React.useRef(null)
 
@@ -330,6 +331,21 @@ const LibraryGrid = ({ onAddMusic }) => {
           <input type="checkbox" checked={unhealthyOnly} onChange={e => setUnhealthyOnly(e.target.checked)} style={{ accentColor: "var(--green)" }} />
           Albums below 100% health
         </label>
+        {selectedCount > 0 && <button className="btn sm" disabled={rgRunning} title="Scan selected tracks with rsgain and write ReplayGain tags" onClick={async () => {
+          setRgRunning(true)
+          try {
+            const res = await fetch('/api/library/replaygain', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ paths: selectedTracks.map(t => t.path).filter(Boolean) }),
+            })
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(data.error || 'ReplayGain failed')
+            toast(`ReplayGain written for ${selectedCount} track(s)`)
+            fetchTracks()
+          } catch (e) { toast(e.message, { tone: 'error' }) }
+          finally { setRgRunning(false) }
+        }}>{rgRunning ? 'Scanning…' : '♪ ReplayGain (selected)'}</button>}
         {!unhealthyOnly && <button className="btn primary sm" onClick={async () => {
           try {
             const [albumResponse, trackResponse] = await Promise.all([fetch('/api/library/albums?unhealthy=1'), fetch('/api/library/tracks')])
